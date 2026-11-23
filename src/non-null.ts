@@ -9,8 +9,12 @@ import {
   isObjectType
 } from "graphql";
 import { isAbstractType } from "graphql/type";
-import merge from "lodash.merge";
-import { collectFields, collectSubfields, resolveFieldDef } from "./ast";
+import {
+  collectFields,
+  collectSubfields,
+  resolveFieldDef,
+  getFieldNodeId
+} from "./ast";
 import { CompilationContext } from "./execution";
 
 interface QueryMetadata {
@@ -147,6 +151,7 @@ function parseQueryNullables(
     Object.create(null)
   );
   const properties = Object.create(null);
+  const memo = new Map<string, QueryMetadata | null>();
   for (const responseName of Object.keys(fields)) {
     const fieldType = resolveFieldDef(
       compilationContext,
@@ -161,7 +166,8 @@ function parseQueryNullables(
     const property = transformNode(
       compilationContext,
       fields[responseName],
-      fieldType.type
+      fieldType.type,
+      memo
     );
     if (property != null) {
       properties[responseName] = property;
@@ -173,6 +179,44 @@ function parseQueryNullables(
   };
 }
 
+// Metadata may be shared through the memo, so it is never mutated: a node
+// that differs between the merged types is replaced by a merged copy. Merged
+// copies are cached by the pair of nodes, so that a pair reached through many
+// aliases is merged once.
+const mergedNodes = new WeakMap<
+  QueryMetadata,
+  WeakMap<QueryMetadata, QueryMetadata>
+>();
+
+function mergeNodes(dst: QueryMetadata, src: QueryMetadata): QueryMetadata {
+  if (dst === src) {
+    return dst;
+  }
+  let bySrc = mergedNodes.get(dst);
+  if (bySrc === undefined) {
+    bySrc = new WeakMap();
+    mergedNodes.set(dst, bySrc);
+  }
+  let merged = bySrc.get(src);
+  if (merged === undefined) {
+    const children = Object.assign(Object.create(null), dst.children);
+    mergeChildren(children, src.children);
+    merged = { isNullable: src.isNullable, children };
+    bySrc.set(src, merged);
+  }
+  return merged;
+}
+
+function mergeChildren(
+  target: { [key: string]: QueryMetadata },
+  source: { [key: string]: QueryMetadata }
+): void {
+  for (const key of Object.keys(source)) {
+    const dst = target[key];
+    target[key] =
+      dst === undefined ? source[key] : mergeNodes(dst, source[key]);
+  }
+}
 /**
  * Processes a single node to produce a description of itself and its children.
  *
@@ -185,17 +229,30 @@ function parseQueryNullables(
 function transformNode(
   compilationContext: CompilationContext,
   fieldNodes: FieldNode[],
-  type: GraphQLType
+  type: GraphQLType,
+  memo: Map<string, QueryMetadata | null>
 ): QueryMetadata | null {
-  if (isNonNullType(type)) {
-    const nullable = transformNode(compilationContext, fieldNodes, type.ofType);
-    if (nullable != null) {
-      nullable.isNullable = false;
-      return nullable;
-    }
-    return null;
+  const memoKey = `${type.toString()}|${fieldNodes
+    .map((n) => getFieldNodeId(compilationContext, n))
+    .join(",")}`;
+  if (memo.has(memoKey)) {
+    return memo.get(memoKey) ?? null;
   }
-  if (isObjectType(type)) {
+  let result: QueryMetadata | null = null;
+  if (isNonNullType(type)) {
+    const nullable = transformNode(
+      compilationContext,
+      fieldNodes,
+      type.ofType,
+      memo
+    );
+    if (nullable != null) {
+      result = {
+        isNullable: false,
+        children: nullable.children
+      };
+    }
+  } else if (isObjectType(type)) {
     const subfields = collectSubfields(compilationContext, type, fieldNodes);
     const properties = Object.create(null);
     for (const responseName of Object.keys(subfields)) {
@@ -212,49 +269,53 @@ function transformNode(
       const property = transformNode(
         compilationContext,
         subfields[responseName],
-        fieldType.type
+        fieldType.type,
+        memo
       );
       if (property != null) {
         properties[responseName] = property;
       }
     }
-    return {
+    result = {
       isNullable: true,
       children: properties
     };
-  }
-  if (isListType(type)) {
-    const child = transformNode(compilationContext, fieldNodes, type.ofType);
+  } else if (isListType(type)) {
+    const child = transformNode(
+      compilationContext,
+      fieldNodes,
+      type.ofType,
+      memo
+    );
     if (child != null) {
-      return {
+      result = {
         isNullable: true,
         children: { [ARRAY_CHILD_NAME]: child }
       };
+    } else {
+      result = {
+        isNullable: true,
+        children: {}
+      };
     }
-
-    return {
-      isNullable: true,
-      children: {}
-    };
-  }
-  if (isAbstractType(type)) {
-    return compilationContext.schema.getPossibleTypes(type).reduce(
+  } else if (isAbstractType(type)) {
+    result = compilationContext.schema.getPossibleTypes(type).reduce(
       (res, t) => {
-        const property = transformNode(compilationContext, fieldNodes, t);
+        const property = transformNode(compilationContext, fieldNodes, t, memo);
         if (property != null) {
           // We do a deep merge because children can have subset of properties
           // TODO: Possible bug: two object with different nullability on objects.
-          res.children = merge(res.children, property.children);
+          mergeChildren(res.children, property.children);
         }
         return res;
       },
       {
         isNullable: true,
-        children: {}
+        children: Object.create(null)
       }
     );
   }
 
-  // Scalars and enum are ignored since they are leaf values
-  return null;
+  memo.set(memoKey, result);
+  return result;
 }
