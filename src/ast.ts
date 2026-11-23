@@ -50,6 +50,13 @@ export interface JitFieldNode extends FieldNode {
    */
   __internalShouldInclude?: string[];
 
+  /**
+   * The number of __internalShouldInclude conditions that were last passed
+   * down to the sub-fields. The conditions only grow, so when the number is
+   * the same, the sub-fields already have them.
+   */
+  __internalShouldIncludePropagated?: number;
+
   // The shouldInclude logic is specific to the current path
   // This is because the same fieldNode can be reached from different paths
   // - for example, the same fragment used in two different places
@@ -89,7 +96,10 @@ export function collectFields(
     fields,
     visitedFragmentNames,
     undefined,
-    serializeObjectPathForSkipInclude(parentResponsePath)
+    joinSkipIncludePath(
+      compilationContext.skipIncludePrefix ?? "",
+      serializeObjectPathForSkipInclude(parentResponsePath)
+    )
   );
 }
 
@@ -346,6 +356,25 @@ function augmentFieldNodeTree(
   rootFieldNode: JitFieldNode,
   parentResponsePath: string
 ) {
+  const pathBased =
+    compilationContext.options.useExperimentalPathBasedSkipInclude;
+  // Whether the conditions of a field node changed since they were last
+  // passed down. A fragment reused at many places is then walked once per
+  // change instead of once per place.
+  const needsPropagation = (fieldNode: JitFieldNode) => {
+    if (pathBased) {
+      return true;
+    }
+    const count = fieldNode.__internalShouldInclude?.length ?? 0;
+    if (fieldNode.__internalShouldIncludePropagated === count) {
+      return false;
+    }
+    fieldNode.__internalShouldIncludePropagated = count;
+    return true;
+  };
+  if (!needsPropagation(rootFieldNode)) {
+    return;
+  }
   for (const selection of rootFieldNode.selectionSet?.selections ?? []) {
     /**
      * Traverse through sub-selection and combine `shouldInclude`s
@@ -407,6 +436,9 @@ function augmentFieldNodeTree(
                   jitFieldNode.__internalShouldInclude ?? []
                 );
             }
+          }
+          if (!needsPropagation(jitFieldNode)) {
+            break;
           }
           // go further down the query tree
           for (const selection of jitFieldNode.selectionSet?.selections ?? []) {
@@ -1118,4 +1150,16 @@ export function joinSkipIncludePath(a: string, b: string) {
 function isInvalid(value: any): boolean {
   // eslint-disable-next-line no-self-compare
   return value === undefined || value !== value;
+}
+
+export function getFieldNodeId(
+  context: CompilationContext,
+  node: FieldNode
+): number {
+  let id = context.nodeIds.get(node);
+  if (id === undefined) {
+    id = context.nodeIdCount.value++;
+    context.nodeIds.set(node, id);
+  }
+  return id;
 }

@@ -23,6 +23,7 @@ import {
   GraphQLScalarType,
   GraphQLSchema,
   type GraphQLType,
+  getNamedType,
   isAbstractType,
   isLeafType,
   isListType,
@@ -30,6 +31,7 @@ import {
   isObjectType,
   isSpecifiedScalarType,
   Kind,
+  type SelectionSetNode,
   locatedError,
   TypeNameMetaFieldDef,
   type FieldNode,
@@ -51,7 +53,8 @@ import {
   joinSkipIncludePath,
   type ObjectPath,
   resolveFieldDef,
-  serializeObjectPathForSkipInclude
+  serializeObjectPathForSkipInclude,
+  getFieldNodeId
 } from "./ast.js";
 import { GraphQLError as GraphqlJitError } from "./error.js";
 import createInspect from "./inspect.js";
@@ -162,6 +165,14 @@ export interface CompilationContext extends GraphQLContext {
   hoistedFunctions: string[];
   hoistedFunctionNames: Map<string, number>;
   leafErrHandlerCache: Map<string, string>;
+  abstractHandlers: Map<string, { fnName: string; needsPath: boolean }>;
+  nodeIds: WeakMap<FieldNode, number>;
+  nodeIdCount: { value: number };
+  nestedAbstractCache: Map<string, boolean>;
+  runtimePathVar?: string;
+  usesRuntimePath?: { value: boolean };
+  resolveInfoPrefix?: string;
+  skipIncludePrefix?: string;
   // When set, emits this variable name instead of the hardcoded type name for __typename.
   // Used by compileAbstractType to share trivial case bodies via the finalType variable.
   trivialTypeNameVar?: string;
@@ -715,7 +726,8 @@ function compileType(
       context.leafErrHandlerCache.set(handlerBody, errHandler);
     }
     const locs = JSON.stringify(computeLocations(fieldNodes));
-    const path = serializeResponsePathAsArray(previousPath);
+    const path = serializeResponsePathAsArray(context, previousPath, true);
+    const basePath = context.runtimePathVar ?? "undefined";
     const capStack = context.options.disablingCapturingStackErrors
       ? "true"
       : "false";
@@ -727,9 +739,9 @@ function compileType(
           parentType.name
         }.${getFieldNodesName(fieldNodes)}.`
       );
-      return `${GLOBAL_RUNTIME_NAME}.checkNonNullLeaf(${GLOBAL_EXECUTION_CONTEXT}, ${sourcePath}, ${dest}, ${nullMsg}, ${locs}, ${path}, ${capStack}, ${serializerRef}, ${errHandler}${extraIndexes})`;
+      return `${GLOBAL_RUNTIME_NAME}.checkNonNullLeaf(${GLOBAL_EXECUTION_CONTEXT}, ${sourcePath}, ${dest}, ${nullMsg}, ${locs}, ${basePath}, ${path}, ${capStack}, ${serializerRef}, ${errHandler}${extraIndexes})`;
     } else {
-      return `${GLOBAL_RUNTIME_NAME}.checkNullableLeaf(${GLOBAL_EXECUTION_CONTEXT}, ${sourcePath}, ${dest}, ${locs}, ${path}, ${capStack}, ${serializerRef}, ${errHandler}${extraIndexes})`;
+      return `${GLOBAL_RUNTIME_NAME}.checkNullableLeaf(${GLOBAL_EXECUTION_CONTEXT}, ${sourcePath}, ${dest}, ${locs}, ${basePath}, ${path}, ${capStack}, ${serializerRef}, ${errHandler}${extraIndexes})`;
     }
   }
 
@@ -949,8 +961,8 @@ function compileObjectType(
      * `compilationFor($c1) || compilationFor($c2)`
      */
     const serializedResponsePath = joinSkipIncludePath(
-      serializeObjectPathForSkipInclude(responsePath),
-      name
+      context.skipIncludePrefix ?? "",
+      joinSkipIncludePath(serializeObjectPathForSkipInclude(responsePath), name)
     );
 
     const fieldConditionsList = (
@@ -1054,6 +1066,193 @@ function compileObjectType(
   return body.toString();
 }
 
+function selectionSetHasAbstractType(
+  context: CompilationContext,
+  objectType: GraphQLObjectType,
+  selectionSet: SelectionSetNode | undefined,
+  visitedFragments: Set<string>
+): boolean {
+  if (!selectionSet) {
+    return false;
+  }
+  for (const selection of selectionSet.selections) {
+    if (selection.kind === Kind.FIELD) {
+      const fieldDef = resolveFieldDef(context, objectType, [selection]);
+      if (!fieldDef) {
+        continue;
+      }
+      const namedType = getNamedType(fieldDef.type);
+      if (isAbstractType(namedType)) {
+        return true;
+      }
+      if (
+        isObjectType(namedType) &&
+        selectionSetHasAbstractType(
+          context,
+          namedType,
+          selection.selectionSet,
+          new Set()
+        )
+      ) {
+        return true;
+      }
+    } else if (selection.kind === Kind.INLINE_FRAGMENT) {
+      if (
+        selectionSetHasAbstractType(
+          context,
+          objectType,
+          selection.selectionSet,
+          visitedFragments
+        )
+      ) {
+        return true;
+      }
+    } else if (selection.kind === Kind.FRAGMENT_SPREAD) {
+      const fragName = selection.name.value;
+      if (visitedFragments.has(fragName)) {
+        continue;
+      }
+      visitedFragments.add(fragName);
+      const frag = context.fragments[fragName];
+      if (
+        frag &&
+        selectionSetHasAbstractType(
+          context,
+          objectType,
+          frag.selectionSet,
+          visitedFragments
+        )
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function hasNestedAbstractType(
+  context: CompilationContext,
+  type: GraphQLObjectType | GraphQLAbstractType,
+  fieldNodes: FieldNode[]
+): boolean {
+  const key = `${type.name}|${fieldNodes
+    .map((n) => getFieldNodeId(context, n))
+    .join(",")}`;
+  const cached = context.nestedAbstractCache.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  context.nestedAbstractCache.set(key, false);
+  const objectTypes = isAbstractType(type)
+    ? context.schema.getPossibleTypes(type)
+    : [type];
+  for (const objectType of objectTypes) {
+    for (const fieldNode of fieldNodes) {
+      if (
+        selectionSetHasAbstractType(
+          context,
+          objectType,
+          fieldNode.selectionSet,
+          new Set()
+        )
+      ) {
+        context.nestedAbstractCache.set(key, true);
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+function getFieldNodesSkipIncludeKey(
+  context: CompilationContext,
+  fieldNodes: JitFieldNode[],
+  skipIncludePrefix: string
+): string {
+  if (context.options.useExperimentalPathBasedSkipInclude) {
+    return (
+      skipIncludePrefix +
+      "|" +
+      fieldNodes
+        .map(
+          (n) =>
+            `${getFieldNodeId(context, n)}:${(
+              n.__internalShouldIncludePath?.[skipIncludePrefix] ?? []
+            ).join("&&")}`
+        )
+        .join(",")
+    );
+  }
+  return fieldNodes
+    .map(
+      (n) =>
+        `${getFieldNodeId(context, n)}:${(n.__internalShouldInclude ?? []).join(
+          "&&"
+        )}`
+    )
+    .join(",");
+}
+
+function hoistAbstractConcreteHandler(
+  context: CompilationContext,
+  parentType: GraphQLObjectType,
+  objectType: GraphQLObjectType,
+  fieldNodes: FieldNode[],
+  fieldNodesKey: string,
+  errorDestination: string,
+  skipIncludePrefix: string
+): { fnName: string; needsPath: boolean } {
+  const key = `${objectType.name}|${errorDestination}|${fieldNodesKey}`;
+  const cached = context.abstractHandlers.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const fnName = getHoistedFunctionName(context, `__resolve${objectType.name}`);
+  const usesRuntimePath = { value: false };
+  const handlerContext: CompilationContext = {
+    ...context,
+    deferred: [],
+    depth: -1,
+    trivialTypeNameVar: undefined,
+    runtimePathVar: "__path",
+    usesRuntimePath,
+    resolveInfoPrefix: `$${fnName}`,
+    skipIncludePrefix
+  };
+  const object = compileType(
+    handlerContext,
+    parentType,
+    objectType,
+    fieldNodes,
+    ["__val"],
+    ["__concrete"],
+    addPath(undefined, objectType.name, "meta")
+  );
+  const needsPath = usesRuntimePath.value;
+  const params = needsPath
+    ? `${GLOBAL_EXECUTION_CONTEXT}, __val, __path`
+    : `${GLOBAL_EXECUTION_CONTEXT}, __val`;
+  if (handlerContext.deferred.length === 0) {
+    context.hoistedFunctions.push(`
+      function ${fnName}(${params}) {
+        return ${object};
+      }
+    `);
+  } else {
+    context.hoistedFunctions.push(`
+      function ${fnName}(${params}) {
+        ${generateUniqueDeclarations(handlerContext)}
+        const __concrete = ${object};
+        ${compileDeferredFields(handlerContext)}
+        return __concrete;
+      }
+    `);
+  }
+  const entry = { fnName, needsPath };
+  context.abstractHandlers.set(key, entry);
+  return entry;
+}
+
 function compileAbstractType(
   context: CompilationContext,
   parentType: GraphQLObjectType,
@@ -1074,52 +1273,88 @@ function compileAbstractType(
   context.typeResolvers[typeResolverName] = resolveType;
 
   const finalTypeName = "finalType";
+  let collectedTypes: string;
 
-  // Trivial types (no deferred resolvers) whose case bodies differ only in
-  // the __typename literal are grouped into a single shared case that uses
-  // the already computed finalType variable instead of a hardcoded string.
-  const trivialGroups = new Map<string, string[]>();
-  const nonTrivialCases: string[] = [];
-
-  for (const objectType of context.schema.getPossibleTypes(type)) {
-    const subContext = createSubCompilationContext(context);
-    subContext.trivialTypeNameVar = finalTypeName;
-    const object = compileType(
-      subContext,
-      parentType,
-      objectType,
-      fieldNodes,
-      originPaths,
-      ["__concrete"],
-      addPath(previousPath, objectType.name, "meta")
+  if (
+    context.runtimePathVar != null ||
+    hasNestedAbstractType(context, type, fieldNodes)
+  ) {
+    const skipIncludePrefix = joinSkipIncludePath(
+      context.skipIncludePrefix ?? "",
+      serializeObjectPathForSkipInclude(previousPath)
     );
-    if (subContext.deferred.length === 0) {
-      // object was compiled with trivialTypeNameVar
-      // group identical bodies to share a single case
-      const group = trivialGroups.get(object) ?? [];
-      group.push(objectType.name);
-      trivialGroups.set(object, group);
-    } else {
-      nonTrivialCases.push(`case "${objectType.name}": {
+    const fieldNodesKey = getFieldNodesSkipIncludeKey(
+      context,
+      fieldNodes as JitFieldNode[],
+      skipIncludePrefix
+    );
+    const sourceExpr = joinOriginPaths(originPaths);
+    const cases: string[] = [];
+    for (const objectType of context.schema.getPossibleTypes(type)) {
+      const handler = hoistAbstractConcreteHandler(
+        context,
+        parentType,
+        objectType,
+        fieldNodes,
+        fieldNodesKey,
+        errorDestination,
+        skipIncludePrefix
+      );
+      const pathArg = handler.needsPath
+        ? `, ${serializeResponsePath(context, previousPath)}`
+        : "";
+      cases.push(
+        `case "${objectType.name}": return ${handler.fnName}(${GLOBAL_EXECUTION_CONTEXT}, ${sourceExpr}${pathArg});`
+      );
+    }
+    collectedTypes = cases.join("\n");
+  } else {
+    // Trivial types (no deferred resolvers) whose case bodies differ only in
+    // the __typename literal are grouped into a single shared case that uses
+    // the already computed finalType variable instead of a hardcoded string.
+    const trivialGroups = new Map<string, string[]>();
+    const nonTrivialCases: string[] = [];
+
+    for (const objectType of context.schema.getPossibleTypes(type)) {
+      const subContext = createSubCompilationContext(context);
+      subContext.trivialTypeNameVar = finalTypeName;
+      const object = compileType(
+        subContext,
+        parentType,
+        objectType,
+        fieldNodes,
+        originPaths,
+        ["__concrete"],
+        addPath(previousPath, objectType.name, "meta")
+      );
+      if (subContext.deferred.length === 0) {
+        // object was compiled with trivialTypeNameVar
+        // group identical bodies to share a single case
+        const group = trivialGroups.get(object) ?? [];
+        group.push(objectType.name);
+        trivialGroups.set(object, group);
+      } else {
+        nonTrivialCases.push(`case "${objectType.name}": {
           ${generateUniqueDeclarations(subContext)}
           const __concrete = ${object};
           ${compileDeferredFields(subContext)}
           return __concrete;
       }`);
+      }
     }
-  }
 
-  const trivialCases = Array.from(trivialGroups.entries()).map(
-    ([sharedObj, typeNames]) => {
-      const caseLabels = typeNames.map((n) => `case "${n}"`).join(": ");
-      return `${caseLabels}: {
+    const trivialCases = Array.from(trivialGroups.entries()).map(
+      ([sharedObj, typeNames]) => {
+        const caseLabels = typeNames.map((n) => `case "${n}"`).join(": ");
+        return `${caseLabels}: {
           const __concrete = ${sharedObj};
           return __concrete;
       }`;
-    }
-  );
+      }
+    );
 
-  const collectedTypes = [...nonTrivialCases, ...trivialCases].join("\n");
+    collectedTypes = [...nonTrivialCases, ...trivialCases].join("\n");
+  }
   const nullTypeError = `"Runtime Object type is not a possible type for \\"${type.name}\\"."`;
 
   const notPossibleTypeError =
@@ -1373,7 +1608,7 @@ function getExecutionInfo(
   fieldNodes: FieldNode[],
   responsePath: ObjectPath
 ) {
-  const resolveInfoName = createResolveInfoName(responsePath);
+  const resolveInfoName = createResolveInfoName(context, responsePath);
   const { schema, fragments, operation } = context;
 
   context.resolveInfos[resolveInfoName] = createResolveInfoThunk(
@@ -1389,6 +1624,7 @@ function getExecutionInfo(
     context.options.resolverInfoEnricher
   );
   return `${GLOBAL_EXECUTION_CONTEXT}.resolveInfos.${resolveInfoName}(${GLOBAL_ROOT_NAME}, ${GLOBAL_VARIABLES_NAME}, ${serializeResponsePath(
+    context,
     responsePath
   )})`;
 }
@@ -1542,20 +1778,39 @@ export function isPromiseInliner(value: string): string {
  * @param {ObjectPath | undefined} path response path of a field
  * @returns {string} filtered serialization of the response path
  */
-function serializeResponsePathAsArray(path: ObjectPath) {
+function serializeResponsePathAsArray(
+  context: CompilationContext,
+  path: ObjectPath,
+  // only the part inside a shared handler, see jitRuntime.errorPath
+  relative = false
+) {
   const flattened = flattenPath(path);
   let src = "[";
+  let hasSegments = false;
   for (let i = flattened.length - 1; i >= 0; i--) {
     // meta is only used for the function name
     if (flattened[i].type === "meta") {
       continue;
     }
+    hasSegments = true;
     src +=
       flattened[i].type === "literal"
         ? `"${flattened[i].key}",`
         : `${flattened[i].key},`;
   }
-  return src + "]";
+  src += "]";
+  if (context.runtimePathVar) {
+    if (context.usesRuntimePath) {
+      context.usesRuntimePath.value = true;
+    }
+    if (relative) {
+      return src;
+    }
+    return hasSegments
+      ? `${GLOBAL_RUNTIME_NAME}.pathToArray(${context.runtimePathVar}, ${src})`
+      : `${GLOBAL_RUNTIME_NAME}.pathToArray(${context.runtimePathVar})`;
+  }
+  return src;
 }
 
 function getErrorDestination(type: GraphQLType): string {
@@ -1564,31 +1819,43 @@ function getErrorDestination(type: GraphQLType): string {
 
 // "$" is not part of the GraphQL name grammar, so the joined names of
 // different paths cannot be equal.
-function createResolveInfoName(path: ObjectPath) {
-  return (
+function createResolveInfoName(context: CompilationContext, path: ObjectPath) {
+  const base =
     flattenPath(path)
       .map((p) => p.key)
-      .join("$") + "$Info"
-  );
+      .join("$") + "$Info";
+  return context.resolveInfoPrefix
+    ? `${context.resolveInfoPrefix}$${base}`
+    : base;
 }
 
 /**
  * Serializes the response path for the resolve info function
+ * @param {CompilationContext} context
  * @param {ObjectPath | undefined} path response path of a field
  * @returns {string} filtered serialization of the response path
  */
-function serializeResponsePath(path: ObjectPath | undefined): string {
+function serializeResponsePath(
+  context: CompilationContext,
+  path: ObjectPath | undefined
+): string {
   if (!path) {
+    if (context.runtimePathVar) {
+      if (context.usesRuntimePath) {
+        context.usesRuntimePath.value = true;
+      }
+      return context.runtimePathVar;
+    }
     return "undefined";
   }
   if (path.type === "meta") {
     // meta is ignored while serializing for the resolve info functions
-    return serializeResponsePath(path.prev);
+    return serializeResponsePath(context, path.prev);
   }
   const literalValue = `"${path.key}"`;
   return `{
     key:  ${path.type === "literal" ? literalValue : path.key},
-    prev: ${serializeResponsePath(path.prev)}
+    prev: ${serializeResponsePath(context, path.prev)}
   }`;
 }
 
@@ -1743,6 +2010,10 @@ export function buildCompilationContext(
     hoistedFunctions: [],
     hoistedFunctionNames: new Map(),
     leafErrHandlerCache: new Map(),
+    abstractHandlers: new Map(),
+    nodeIds: new WeakMap(),
+    nodeIdCount: { value: 0 },
+    nestedAbstractCache: new Map(),
     deferred: [],
     depth: -1,
     variableValues: {},
@@ -1763,7 +2034,9 @@ function getHoistedFunctionName(context: CompilationContext, name: string) {
     return name;
   }
   context.hoistedFunctionNames.set(name, count + 1);
-  return `${name}${count + 1}`;
+  // "$" is not part of the GraphQL name grammar, so a numbered name cannot
+  // be equal to the name built from another type or field name.
+  return `${name}$${count + 1}`;
 }
 
 function createErrorObject(
@@ -1775,7 +2048,7 @@ function createErrorObject(
 ): string {
   return `new ${GRAPHQL_ERROR}(${message},
     ${JSON.stringify(computeLocations(nodes))},
-      ${serializeResponsePathAsArray(path)},
+      ${serializeResponsePathAsArray(context, path)},
       ${originalError || "undefined"},
       ${context.options.disablingCapturingStackErrors ? "true" : "false"})`;
 }
@@ -1819,9 +2092,9 @@ function isInvalid(value: any): boolean {
 }
 
 function getParentArgIndexes(context: CompilationContext) {
-  let args = "";
+  let args = context.runtimePathVar ? context.runtimePathVar : "";
   for (let i = 0; i <= context.depth; ++i) {
-    if (i > 0) {
+    if (args.length > 0) {
       args += ", ";
     }
     args += `idx${i}`;
@@ -1859,7 +2132,7 @@ function compileSubscriptionOperation(
   }
 
   const responsePath = addPath(undefined, fieldName);
-  const resolveInfoName = createResolveInfoName(responsePath);
+  const resolveInfoName = createResolveInfoName(context, responsePath);
 
   const subscriber = field.subscribe;
 
