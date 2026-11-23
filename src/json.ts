@@ -61,6 +61,17 @@ export function queryToJSONSchema(
     Object.create(null)
   );
   const fieldProperties = Object.create(null);
+  const memo = new Map<string, Exclude<Schema, RefSchema>>();
+  const nodeIds = new WeakMap<FieldNode, number>();
+  let nextNodeId = 0;
+  const getNodeId = (node: FieldNode) => {
+    let id = nodeIds.get(node);
+    if (id === undefined) {
+      id = nextNodeId++;
+      nodeIds.set(node, id);
+    }
+    return id;
+  };
   for (const responseName of Object.keys(fields)) {
     const fieldType = resolveFieldDef(
       compilationContext,
@@ -75,7 +86,9 @@ export function queryToJSONSchema(
     fieldProperties[responseName] = transformNode(
       compilationContext,
       fields[responseName],
-      fieldType.type
+      fieldType.type,
+      memo,
+      getNodeId
     );
   }
   return {
@@ -125,8 +138,16 @@ export function queryToJSONSchema(
 function transformNode(
   compilationContext: CompilationContext,
   fieldNodes: FieldNode[],
-  type: GraphQLType
+  type: GraphQLType,
+  memo: Map<string, Exclude<Schema, RefSchema>>,
+  getNodeId: (node: FieldNode) => number
 ): Exclude<Schema, RefSchema> {
+  const memoKey = `${type.toString()}|${fieldNodes.map(getNodeId).join(",")}`;
+  const cached = memo.get(memoKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let result: Exclude<Schema, RefSchema>;
   if (isObjectType(type)) {
     const subfields = collectSubfields(compilationContext, type, fieldNodes);
     const properties = Object.create(null);
@@ -144,47 +165,61 @@ function transformNode(
       properties[responseName] = transformNode(
         compilationContext,
         subfields[responseName],
-        fieldType.type
+        fieldType.type,
+        memo,
+        getNodeId
       );
     }
-    return {
+    result = {
       type: "object",
       properties,
       nullable: true
     };
-  }
-  if (isListType(type)) {
-    return {
+  } else if (isListType(type)) {
+    result = {
       type: "array",
-      items: transformNode(compilationContext, fieldNodes, type.ofType),
+      items: transformNode(
+        compilationContext,
+        fieldNodes,
+        type.ofType,
+        memo,
+        getNodeId
+      ),
       nullable: true
     };
-  }
-  if (isNonNullType(type)) {
-    const nullable = transformNode(compilationContext, fieldNodes, type.ofType);
-    nullable.nullable = false;
-    return nullable;
-  }
-  if (isEnumType(type)) {
-    return {
+  } else if (isNonNullType(type)) {
+    const nullable = transformNode(
+      compilationContext,
+      fieldNodes,
+      type.ofType,
+      memo,
+      getNodeId
+    );
+    result = { ...nullable, nullable: false };
+  } else if (isEnumType(type)) {
+    result = {
       type: "string",
       nullable: true
     };
-  }
-  if (isScalarType(type)) {
+  } else if (isScalarType(type)) {
     const jsonSchemaType = PRIMITIVES[type.name];
     if (!jsonSchemaType) {
       throw new Error(`Got unexpected PRIMITIVES type: ${type.name}`);
     }
-    return {
+    result = {
       type: jsonSchemaType,
       nullable: true
     };
-  }
-  if (isAbstractType(type)) {
-    return compilationContext.schema.getPossibleTypes(type).reduce(
+  } else if (isAbstractType(type)) {
+    result = compilationContext.schema.getPossibleTypes(type).reduce(
       (res, t) => {
-        const jsonSchema = transformNode(compilationContext, fieldNodes, t);
+        const jsonSchema = transformNode(
+          compilationContext,
+          fieldNodes,
+          t,
+          memo,
+          getNodeId
+        );
         (res as ObjectSchema).properties = {
           ...(res as ObjectSchema).properties,
           ...(jsonSchema as ObjectSchema).properties
@@ -197,6 +232,9 @@ function transformNode(
         nullable: true
       }
     );
+  } else {
+    throw new Error(`Got unhandled type: ${type.name}`);
   }
-  throw new Error(`Got unhandled type: ${type.name}`);
+  memo.set(memoKey, result);
+  return result;
 }

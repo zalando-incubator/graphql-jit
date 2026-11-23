@@ -43,6 +43,7 @@ export const jitRuntime = {
     dest: any[],
     nullMsg: string,
     locs: any,
+    basePath: { key: string | number; prev?: any } | undefined,
     path: any,
     capStack: boolean,
     serialize: Serializer,
@@ -51,12 +52,26 @@ export const jitRuntime = {
   ): any {
     const GQLError = ctx.GraphQLError as any;
     if (value == null) {
-      dest.push(new GQLError(nullMsg, locs, path, undefined, capStack));
+      dest.push(
+        new GQLError(
+          nullMsg,
+          locs,
+          jitRuntime.errorPath(basePath, path),
+          undefined,
+          capStack
+        )
+      );
       return null;
     }
     if (value instanceof Error) {
       dest.push(
-        new GQLError(value.message ?? value, locs, path, value, capStack)
+        new GQLError(
+          value.message ?? value,
+          locs,
+          jitRuntime.errorPath(basePath, path),
+          value,
+          capStack
+        )
       );
       return null;
     }
@@ -68,6 +83,7 @@ export const jitRuntime = {
     value: unknown,
     dest: any[],
     locs: any,
+    basePath: { key: string | number; prev?: any } | undefined,
     path: any,
     capStack: boolean,
     serialize: Serializer,
@@ -78,7 +94,13 @@ export const jitRuntime = {
     const GQLError = ctx.GraphQLError as any;
     if (value instanceof Error) {
       dest.push(
-        new GQLError(value.message ?? value, locs, path, value, capStack)
+        new GQLError(
+          value.message ?? value,
+          locs,
+          jitRuntime.errorPath(basePath, path),
+          value,
+          capStack
+        )
       );
       return null;
     }
@@ -156,6 +178,37 @@ export const jitRuntime = {
       ++index;
     }
     return result;
+  },
+
+  // The response path of a leaf below a shared handler is the path the
+  // handler was called with plus the path inside the handler. It is only
+  // built when there is an error.
+  errorPath(
+    basePath: { key: string | number; prev?: any } | undefined,
+    path: (string | number)[]
+  ): (string | number)[] {
+    return basePath === undefined
+      ? path
+      : jitRuntime.pathToArray(basePath, path);
+  },
+
+  pathToArray(
+    path: { key: string | number; prev?: any } | undefined,
+    suffix?: (string | number)[]
+  ): (string | number)[] {
+    const out: (string | number)[] = [];
+    let curr = path;
+    while (curr !== undefined) {
+      out.push(curr.key);
+      curr = curr.prev;
+    }
+    out.reverse();
+    if (suffix !== undefined) {
+      for (let i = 0; i < suffix.length; ++i) {
+        out.push(suffix[i]);
+      }
+    }
+    return out;
   }
 };
 
