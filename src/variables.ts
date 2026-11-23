@@ -519,43 +519,43 @@ function generateListInput(
 ) {
   const { value, target } = input;
   const id = context.counter++;
+  const isArr = `__isArr${id}`;
+  const src = `__src${id}`;
   const index = `__index${id}`;
   const item = `__item${id}`;
   const items = `__items${id}`;
   const list = `__list${id}`;
   const errorMessage = `'Variable "$' + ${input.varName} + '" got invalid value ' + inspect(${value}) + '; '`;
 
+  const itemPath = `__itemPath${id}`;
+  const itemHasValue = `__itemHasValue${id}`;
+
+  const itemBody = generateInput(context, {
+    type: varType.ofType,
+    value: item,
+    target: `${list}[${index}]`,
+    path: itemPath,
+    varName: input.varName,
+    hasValue: itemHasValue,
+    defaultValue: undefined,
+    errorMessage,
+    loc: input.loc
+  });
+
   const gen = genFn();
   gen(`
-    const ${items} = Array.isArray(${value}) ? ${value} : __iterableToArray(${value});
-    if (${items} !== undefined) {
+const ${items} = Array.isArray(${value}) ? ${value} : __iterableToArray(${value});
+    const ${isArr} = ${items} !== undefined;
+    const ${src} = ${isArr} ? ${items} : [${value}];
     const ${list} = [];
-    for (let ${index} = 0; ${index} < ${items}.length; ++${index}) {
-      const ${item} = ${items}[${index}];
-      ${generateInput(context, {
-        type: varType.ofType,
-        value: item,
-        target: `${list}[${index}]`,
-        path: `{ prev: ${input.path}, key: ${index} }`,
-        varName: input.varName,
-        hasValue: `${item} !== undefined`,
-        defaultValue: undefined,
-        errorMessage,
-        loc: input.loc
-      })}
+    for (let ${index} = 0; ${index} < ${src}.length; ++${index}) {
+      const ${item} = ${src}[${index}];
+      const ${itemPath} = ${isArr} ? { prev: ${input.path}, key: ${index} } : ${input.path};
+      const ${itemHasValue} = ${isArr} ? ${item} !== undefined : ${input.hasValue};
+      ${itemBody}
     }
     ${target} = ${list};
-  } else {`);
-  gen(
-    generateInput(context, {
-      ...input,
-      type: varType.ofType,
-      defaultValue: undefined,
-      errorMessage
-    })
-  );
-  gen(`${target} = [${target}];`);
-  gen(`}`);
+  `);
   return gen.toString();
 }
 

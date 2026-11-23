@@ -156,6 +156,25 @@ export const jitRuntime = {
       ++index;
     }
     return result;
+  },
+
+  pathToArray(
+    path: { key: string | number; prev?: any } | undefined,
+    suffix?: (string | number)[]
+  ): (string | number)[] {
+    const out: (string | number)[] = [];
+    let curr = path;
+    while (curr !== undefined) {
+      out.push(curr.key);
+      curr = curr.prev;
+    }
+    out.reverse();
+    if (suffix !== undefined) {
+      for (let i = 0; i < suffix.length; ++i) {
+        out.push(suffix[i]);
+      }
+    }
+    return out;
   }
 };
 

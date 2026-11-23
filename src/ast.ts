@@ -638,3 +638,15 @@ function isInvalid(value: any): boolean {
   // eslint-disable-next-line no-self-compare
   return value === undefined || value !== value;
 }
+
+export function getFieldNodeId(
+  context: CompilationContext,
+  node: FieldNode
+): number {
+  let id = context.nodeIds.get(node);
+  if (id === undefined) {
+    id = context.nodeIdCount.value++;
+    context.nodeIds.set(node, id);
+  }
+  return id;
+}
