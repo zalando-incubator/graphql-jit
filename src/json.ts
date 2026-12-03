@@ -47,6 +47,17 @@ export function queryToJSONSchema(
     Object.create(null)
   );
   const fieldProperties = Object.create(null);
+  const memo = new Map<string, JSONSchema6>();
+  const nodeIds = new WeakMap<FieldNode, number>();
+  let nextNodeId = 0;
+  const getNodeId = (node: FieldNode) => {
+    let id = nodeIds.get(node);
+    if (id === undefined) {
+      id = nextNodeId++;
+      nodeIds.set(node, id);
+    }
+    return id;
+  };
   for (const responseName of Object.keys(fields)) {
     const fieldType = resolveFieldDef(
       compilationContext,
@@ -61,7 +72,9 @@ export function queryToJSONSchema(
     fieldProperties[responseName] = transformNode(
       compilationContext,
       fields[responseName],
-      fieldType.type
+      fieldType.type,
+      memo,
+      getNodeId
     );
   }
   return {
@@ -110,8 +123,16 @@ export function queryToJSONSchema(
 function transformNode(
   compilationContext: CompilationContext,
   fieldNodes: FieldNode[],
-  type: GraphQLType
+  type: GraphQLType,
+  memo: Map<string, JSONSchema6>,
+  getNodeId: (node: FieldNode) => number
 ): JSONSchema6 {
+  const memoKey = `${type.toString()}|${fieldNodes.map(getNodeId).join(",")}`;
+  const cached = memo.get(memoKey);
+  if (cached !== undefined) {
+    return cached;
+  }
+  let result: JSONSchema6;
   if (isObjectType(type)) {
     const subfields = collectSubfields(compilationContext, type, fieldNodes);
     const properties = Object.create(null);
@@ -129,49 +150,66 @@ function transformNode(
       properties[responseName] = transformNode(
         compilationContext,
         subfields[responseName],
-        fieldType.type
+        fieldType.type,
+        memo,
+        getNodeId
       );
     }
-    return {
+    result = {
       type: ["object", "null"],
       properties
     };
-  }
-  if (isListType(type)) {
-    return {
+  } else if (isListType(type)) {
+    result = {
       type: ["array", "null"],
-      items: transformNode(compilationContext, fieldNodes, type.ofType)
+      items: transformNode(
+        compilationContext,
+        fieldNodes,
+        type.ofType,
+        memo,
+        getNodeId
+      )
     };
-  }
-  if (isNonNullType(type)) {
-    const nullable = transformNode(compilationContext, fieldNodes, type.ofType);
+  } else if (isNonNullType(type)) {
+    const nullable = transformNode(
+      compilationContext,
+      fieldNodes,
+      type.ofType,
+      memo,
+      getNodeId
+    );
     if (nullable.type && Array.isArray(nullable.type)) {
       const nonNullable = nullable.type.filter((x) => x !== "null");
-      return {
+      result = {
         ...nullable,
         type: nonNullable.length === 1 ? nonNullable[0] : nonNullable
       };
+    } else {
+      result = {};
     }
-    return {};
-  }
-  if (isEnumType(type)) {
-    return {
+  } else if (isEnumType(type)) {
+    result = {
       type: ["string", "null"]
     };
-  }
-  if (isScalarType(type)) {
+  } else if (isScalarType(type)) {
     const jsonSchemaType = PRIMITIVES[type.name];
     if (!jsonSchemaType) {
-      return {};
+      result = {};
+    } else {
+      result = {
+        type: [jsonSchemaType, "null"]
+      };
     }
-    return {
-      type: [jsonSchemaType, "null"]
-    };
-  }
-  if (isAbstractType(type)) {
-    return compilationContext.schema.getPossibleTypes(type).reduce(
+  } else if (isAbstractType(type)) {
+    result = compilationContext.schema.getPossibleTypes(type).reduce(
       (res, t) => {
-        const jsonSchema = transformNode(compilationContext, fieldNodes, t);
+        const jsonSchema = transformNode(
+          compilationContext,
+          fieldNodes,
+          t,
+          memo,
+          getNodeId
+        );
         res.properties = { ...res.properties, ...jsonSchema.properties };
         return res;
       },
@@ -180,6 +218,9 @@ function transformNode(
         properties: {}
       } as JSONSchema6
     );
+  } else {
+    throw new Error(`Got unhandled type: ${type.name}`);
   }
-  throw new Error(`Got unhandled type: ${type.name}`);
+  memo.set(memoKey, result);
+  return result;
 }
