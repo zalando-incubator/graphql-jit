@@ -12,6 +12,7 @@ import {
 } from "graphql";
 import { type CompilationContext, GLOBAL_VARIABLES_NAME } from "./execution.js";
 import { getGraphQLErrorOptions } from "./compat.js";
+import { getFieldNodeId } from "./ast.js";
 
 /**
  * The condition under which a selection is included, represented as a DAG of
@@ -147,6 +148,23 @@ export function compileFieldNodesShouldInclude(
     }
   }
   return parts.join(" || ");
+}
+
+export function getFieldNodesConditionKey(
+  context: CompilationContext,
+  fieldNodes: FieldNode[]
+): string {
+  return fieldNodes
+    .map((fieldNode) => {
+      const condition =
+        getFieldNodeShouldInclude(fieldNodes, fieldNode) ?? "true";
+      return `${getFieldNodeId(context, fieldNode)}:${printShouldInclude(
+        context,
+        condition,
+        false
+      )}`;
+    })
+    .join(",");
 }
 
 function printShouldInclude(
