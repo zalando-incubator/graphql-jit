@@ -56,7 +56,9 @@ export function failToParseVariables(x: any): x is FailedVariableCoercion {
 interface CompilationContext {
   inputPath: ObjectPath;
   responsePath: ObjectPath;
+  errorPath?: ObjectPath;
   depth: number;
+  counter: { value: number };
   varDefNode: VariableDefinitionNode;
   dependencies: Map<string, unknown>;
   errorMessage?: string;
@@ -82,10 +84,12 @@ export function compileVariableParsing(
 
   let mainBody = "";
   const dependencies = new Map();
+  const counter = { value: 0 };
   for (const varDefNode of varDefNodes) {
     const context: CompilationContext = {
       varDefNode,
       depth: 0,
+      counter,
       inputPath: addPath(undefined, "input"),
       responsePath: addPath(undefined, "coerced"),
       dependencies
@@ -243,7 +247,9 @@ function generateInput(
     let nonNullMessage;
     let omittedMessage;
     if (context.errorMessage) {
-      const objectPath = printObjectPath(context.responsePath);
+      const objectPath = printObjectPath(
+        context.errorPath || context.responsePath
+      );
       nonNullMessage = `${context.errorMessage} + \`Expected non-nullable type ${varType} not to be null at ${objectPath}.\``;
       omittedMessage = `${context.errorMessage} + \`Field ${objectPath} of required type ${varType} was not provided.\``;
     } else {
@@ -419,42 +425,63 @@ function generateInput(
       `);
   } else if (isListType(varType)) {
     context.errorMessage = `'Variable "$${varName}" got invalid value ' + inspect(${currentInput}) + '; '`;
-    const hasValueName = hasValue(context.inputPath);
-    const index = `idx${context.depth}`;
+    const id = context.counter.value++;
+    const isArr = `__isArr${id}`;
+    const src = `__src${id}`;
+    const index = `idx${id}`;
+    const item = `__item${id}`;
+    const list = `__list${id}`;
+    const inner = isNonNullType(varType.ofType)
+      ? varType.ofType.ofType
+      : varType.ofType;
+    const isLeaf = isScalarType(inner) || isEnumType(inner);
+    // The error path of an item is the path of its list plus its index. It is
+    // kept in one variable per list level, so that the generated code does not
+    // repeat the paths of all enclosing lists.
+    const parentErrorPath = printObjectPath(
+      context.errorPath || context.responsePath
+    ).slice("value".length);
+    const errorPathExpr = `(\`${parentErrorPath}\` + (${isArr} ? "[" + ${index} + "]" : ""))`;
+    const hasValueExpr = `(${isArr} ? ${item} !== undefined : ${hasValueName})`;
+    const errorPath = isLeaf ? errorPathExpr : `__errorPath${id}`;
+    const itemHasValue = isLeaf ? hasValueExpr : `__itemHasValue${id}`;
 
     const subContext = createSubCompilationContext(context);
+    subContext.inputPath = addPath(undefined, item);
     subContext.responsePath = addPath(
-      subContext.responsePath,
+      addPath(undefined, list),
       index,
       "variable"
     );
-    subContext.inputPath = addPath(subContext.inputPath, index, "variable");
+    subContext.errorPath = addPath(
+      addPath(addPath(undefined, "coerced"), varName),
+      errorPath,
+      "meta"
+    );
     subContext.depth++;
+    const itemBody = generateInput(
+      subContext,
+      varType.ofType,
+      varName,
+      itemHasValue,
+      undefined,
+      false
+    );
     gen(`
-      if (Array.isArray(${currentInput})) {
-        ${currentOutput} = [];
-        for (let ${index} = 0; ${index} < ${currentInput}.length; ++${index}) {
-          const ${hasValueName} =
-          ${getObjectPath(subContext.inputPath)} !== undefined;
-          ${generateInput(
-            subContext,
-            varType.ofType,
-            varName,
-            hasValueName,
-            undefined,
-            false
-          )}
+      const ${isArr} = Array.isArray(${currentInput});
+      const ${src} = ${isArr} ? ${currentInput} : [${currentInput}];
+      const ${list} = [];
+      for (let ${index} = 0; ${index} < ${src}.length; ++${index}) {
+        const ${item} = ${src}[${index}];
+        ${
+          !isLeaf
+            ? `const ${errorPath} = ${errorPathExpr};
+               const ${itemHasValue} = ${hasValueExpr};`
+            : ""
         }
-      } else {
-        ${generateInput(
-          context,
-          varType.ofType,
-          varName,
-          hasValueName,
-          undefined,
-          true
-        )}
+        ${itemBody}
       }
+      ${currentOutput} = ${list};
     `);
   } else if (isInputType(varType)) {
     gen(`
@@ -478,6 +505,9 @@ function generateInput(
       `);
       subContext.inputPath = addPath(subContext.inputPath, field.name);
       subContext.responsePath = addPath(subContext.responsePath, field.name);
+      if (subContext.errorPath) {
+        subContext.errorPath = addPath(subContext.errorPath, field.name);
+      }
       subContext.errorMessage = `'Variable "$${varName}" got invalid value ' + inspect(${currentInput}) + '; '`;
       gen(`
         ${generateInput(
@@ -559,6 +589,8 @@ function printObjectPath(path: ObjectPath) {
     name +=
       flattened[i].type === "literal"
         ? `.${flattened[i].key}`
+        : flattened[i].type === "meta"
+        ? `$\{${flattened[i].key}}`
         : `[$\{${flattened[i].key}}]`;
   }
   return name;
