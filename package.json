@@ -1,6 +1,6 @@
 {
   "name": "graphql-jit",
-  "version": "0.8.11",
+  "version": "0.8.12",
   "description": "GraphQL JIT Compiler to JS",
   "author": "Rui Araujo",
   "license": "MIT",
