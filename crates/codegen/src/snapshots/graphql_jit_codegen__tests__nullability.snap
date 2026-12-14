@@ -1,0 +1,63 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "format!(\"{}\\n\\n{tables}\", compiled.source.trim_end())"
+---
+return function query(c){"use strict";let j2=false;(c.data={"user":((j2=true),null)});if(j2){c.rt.callResolver(c,(()=>(c.resolvers["Query$user$Resolver"](c.rootValue,{},c.context,c.resolveInfos["info2"](c.rootValue,c.variables,{key:"user",prev:void 0})))),((v)=>(r2(c,c.data,v))),((e,report)=>((c.data["user"]=report(c,e,0)))));}return c.rt.finalizeResult(c);};function read0(c,parent,site){try{const v=parent["nickname"];return ((v==null)?null:((v instanceof Error)?c.rt.fieldError(c,v,site):v));}catch(e){return c.rt.completionError(c,e,site);}}function read1(c,parent,site){try{const v=parent["id"];return ((v==null)?c.rt.nullError(c,site):((v instanceof Error)?c.rt.fieldError(c,v,site):v));}catch(e){return c.rt.completionError(c,e,site);}}function r2(c,a,v){(a["user"]=((v==null)?null:((v instanceof Error)?c.rt.fieldError(c,v,0):{"nickname":read0(c,v,1),"id":read1(c,v,2)})));}
+
+{
+  "bindings": [
+    {
+      "field": 2,
+      "key": "Query$user$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 2,
+      "key": "info2",
+      "table": "resolveInfos"
+    }
+  ],
+  "sites": [
+    {
+      "dest": "errors",
+      "field": "Query.user",
+      "locations": [
+        {
+          "column": 3,
+          "line": 4
+        }
+      ],
+      "path": [
+        "user"
+      ]
+    },
+    {
+      "dest": "errors",
+      "field": "User.nickname",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "user",
+        "nickname"
+      ]
+    },
+    {
+      "dest": "nullErrors",
+      "field": "User.id",
+      "locations": [
+        {
+          "column": 3,
+          "line": 3
+        }
+      ],
+      "path": [
+        "user",
+        "id"
+      ]
+    }
+  ]
+}

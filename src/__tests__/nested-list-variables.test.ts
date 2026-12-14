@@ -1,31 +1,98 @@
-import { buildSchema, execute, parse } from "graphql";
+import {
+  assertScalarType,
+  buildSchema,
+  execute,
+  parse,
+  versionInfo
+} from "graphql";
 import { compileQuery, isCompiledQuery } from "../index";
 
 describe("nested list variables", () => {
+  test.each([
+    ["built-in scalar", { a: "bad" }, ".a", '"bad"'],
+    [
+      "nested list item",
+      { items: [[{ a: 1 }], [{ a: "bad" }]] },
+      ".items[1][0].a",
+      '"bad"'
+    ],
+    ["singleton list item", { items: { a: "bad" } }, ".items.a", '"bad"'],
+    ["enum", { items: [[{ choice: "BAD" }]] }, ".items[0][0].choice", '"BAD"'],
+    [
+      "custom scalar",
+      { items: [[{ custom: "bad" }]] },
+      ".items[0][0].custom",
+      '"bad"'
+    ],
+    ["invalid object", { items: [[42]] }, ".items[0][0]", "42"],
+    ["unknown field", { items: [[{ extra: 42 }]] }, ".items[0][0]", '"extra"']
+  ])(
+    "identifies the variable and input path for a %s error",
+    async (_name, filter, path, detail) => {
+      const schema = buildSchema(`
+      scalar Custom
+      enum Choice { GOOD }
+      input Filter { a: Int, items: [[Item]] }
+      input Item { a: Int, choice: Choice, custom: Custom }
+      type Query { x(i: Filter): Int }
+    `);
+      const rejectInput = () => {
+        throw new Error('Cannot coerce "bad"');
+      };
+      Object.assign(assertScalarType(schema.getType("Custom")), {
+        parseValue: rejectInput,
+        coerceInputValue: rejectInput
+      });
+      const document = parse("query ($filter: Filter) { x(i: $filter) }");
+      const variableValues = { filter };
+      const expected = await execute({ schema, document, variableValues });
+      const compiled = compileQuery(schema, document);
+      if (!isCompiledQuery(compiled)) throw compiled;
+      const actual = await compiled.query(undefined, undefined, variableValues);
+      const identify = ({
+        data,
+        errors
+      }: Awaited<ReturnType<typeof execute>>) => ({
+        data,
+        errors: errors?.map(({ message, locations, path: errorPath }) => ({
+          variable: /^Variable ("\$\w+")/.exec(message)?.[1],
+          detail: message.includes(detail),
+          locations,
+          path: errorPath
+        }))
+      });
+      expect(expected.errors).toHaveLength(1);
+      expect(expected.errors?.[0].message).toContain(
+        versionInfo.major >= 17 ? `at ${path}:` : `at "filter${path}";`
+      );
+      expect(identify(actual)).toEqual(identify(expected));
+      expect(actual.errors?.[0].message).toContain(`at "filter${path}";`);
+    }
+  );
+
   test("compiles deeply nested list variables in linear size", () => {
     const schema = buildSchema("type Query { f: Int }");
     const depth = 30;
     const type = "[".repeat(depth) + "Int" + "]".repeat(depth);
     const document = parse(`query ($v: ${type}) { f }`);
 
-    const origApply = Function.apply;
+    const NativeFunction = Function;
     let coercerChars = 0;
-    Function.apply = function (this: any, thisArg: any, args?: any) {
-      if (this === Function && Array.isArray(args)) {
-        coercerChars = Math.max(
-          coercerChars,
-          String(args[args.length - 1]).length
-        );
-      }
-      return origApply.call(this, thisArg, args);
-    };
+    const constructor = jest
+      .spyOn(globalThis, "Function")
+      .mockImplementation((...args: string[]) => {
+        const source = args.at(-1);
+        if (source?.includes("function getVariables("))
+          coercerChars = source.length;
+        return NativeFunction(...args);
+      });
 
     const start = Date.now();
     try {
       const compiled = compileQuery(schema, document);
       expect(isCompiledQuery(compiled)).toBe(true);
     } finally {
-      Function.apply = origApply;
+      constructor.mockRestore();
     }
     const elapsedMs = Date.now() - start;
 

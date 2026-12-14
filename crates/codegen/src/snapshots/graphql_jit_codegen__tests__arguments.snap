@@ -1,0 +1,74 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "format!(\"{}\\n\\n{tables}\", compiled.source.trim_end())"
+---
+return function query(c){"use strict";let j0=false;(c.data={"lookup":((j0=true),null)});if(j0){let ok=true;const t0=c.literals["l0_0"]();if(((t0===void 0)&&ok)){c.rt.siteError(c,1);(ok=false);}const args={"filter":{["__proto__"]:"x\ud800🌍","limit":-0.0},"date":t0};if(Object.prototype.hasOwnProperty.call(c.variables,"max")){if((ok&&(c.variables["max"]==null))){c.rt.siteError(c,2);(ok=false);}(args["filter"]["limit"]=c.variables["max"]);}if(ok){c.rt.callResolver(c,(()=>(c.resolvers["Query$lookup$Resolver"](c.rootValue,args,c.context,c.resolveInfos["info0"](c.rootValue,c.variables,{key:"lookup",prev:void 0})))),((v)=>(r0(c,c.data,v))),((e,report)=>((c.data["lookup"]=report(c,e,0)))));}}return c.rt.finalizeResult(c);};function r0(c,a,v){(a["lookup"]=c.rt.leaf(c,v,0,c.serializers["StringSerializer"]));}
+
+{
+  "bindings": [
+    {
+      "field": 0,
+      "key": "Query$lookup$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 0,
+      "key": "info0",
+      "table": "resolveInfos"
+    },
+    {
+      "field": 0,
+      "index": 0,
+      "key": "l0_0",
+      "table": "literals"
+    },
+    {
+      "key": "StringSerializer",
+      "table": "serializers",
+      "type": "String"
+    }
+  ],
+  "sites": [
+    {
+      "dest": "errors",
+      "field": "Query.lookup",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "lookup"
+      ]
+    },
+    {
+      "dest": "errors",
+      "field": "Query.lookup",
+      "locations": [
+        {
+          "column": 12,
+          "line": 2
+        }
+      ],
+      "message": "Argument \"date\" of type \"Date\" has invalid value \"today\".",
+      "path": [
+        "lookup"
+      ]
+    },
+    {
+      "dest": "errors",
+      "field": "Query.lookup",
+      "locations": [
+        {
+          "column": 43,
+          "line": 2
+        }
+      ],
+      "message": "Argument \"Query.lookup(filter:)\" has invalid value at .limit: Expected variable \"$max\" provided to non-null type \"Int!\" not to be null.",
+      "path": [
+        "lookup"
+      ]
+    }
+  ]
+}

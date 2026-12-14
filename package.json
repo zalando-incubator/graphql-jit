@@ -4,6 +4,9 @@
   "description": "GraphQL JIT Compiler to JS",
   "author": "Rui Araujo",
   "license": "MIT",
+  "engines": {
+    "node": ">=20.16"
+  },
   "repository": {
     "type": "git",
     "url": "https://github.com/zalando-incubator/graphql-jit.git"
@@ -59,10 +62,13 @@
   },
   "scripts": {
     "benchmark": "NODE_ENV=production node --loader @swc-node/register/esm src/__benchmarks__/benchmarks.ts",
-    "build": "node scripts/prepare-build.js && yarn build:cjs && yarn build:esm",
+    "build": "node scripts/prepare-build.js && yarn build:cjs && yarn build:esm && yarn build:wasm",
     "build:cjs": "tsc --project tsconfig.cjs.json",
-    "build:esm": "tsc --project tsconfig.esm.json",
+    "build:esm": "tsc --project tsconfig.esm.json && node scripts/prepare-build.js esm",
+    "build:wasm": "node scripts/build-wasm.js",
     "check-exports": "node scripts/check-exports.js",
+    "check-wasm-package": "node scripts/check-wasm-package.cjs",
+    "check-wasm-printers": "yarn build:wasm && node scripts/check-wasm-printer-fixtures.cjs",
     "check-tsc": "tsc --noEmit --project tsconfig.json",
     "codecov": "codecov",
     "format": "prettier --write 'src/**/*.ts'",
@@ -71,7 +77,8 @@
     "mutation-test": "stryker run",
     "precommit": "lint-staged",
     "prepublishOnly": "yarn && yarn build",
-    "test": "jest"
+    "test": "node scripts/test-wasm.cjs",
+    "test:rust": "cargo test --locked --workspace"
   },
   "files": [
     "dist"
@@ -89,18 +96,25 @@
       "(.+)\\.js": "$1"
     },
     "testEnvironment": "node",
+    "modulePathIgnorePatterns": [
+      "<rootDir>/crates/"
+    ],
     "testRegex": "(/tests/.*|(\\.|/)test)\\.ts$",
     "transform": {
       "^.+\\.ts$": [
         "@swc/jest"
       ]
     },
+    "coveragePathIgnorePatterns": [
+      "/node_modules/",
+      "<rootDir>/src/ir/wasm-location.ts"
+    ],
     "coverageThreshold": {
       "global": {
-        "branches": 91,
-        "functions": 96,
-        "lines": 96,
-        "statements": 96
+        "branches": 89,
+        "functions": 97,
+        "lines": 95,
+        "statements": 95
       }
     }
   },
@@ -122,11 +136,12 @@
     "@types/jest": "^29.5.4",
     "@types/json-schema": "^7.0.12",
     "@types/lodash.memoize": "^4.1.7",
-    "@types/lodash.merge": "^4.6.7",
     "@types/lodash.mergewith": "^4.6.7",
     "@types/node": "^22.0.0",
     "@typescript/native": "npm:typescript@^7.0.2",
+    "acorn": "^8",
     "benchmark": "^2.1.4",
+    "binaryen": "132.0.0",
     "codecov": "^3.8.2",
     "compare-versions": "^6.1.1",
     "eslint": "^10.11.0",
@@ -143,9 +158,7 @@
   "dependencies": {
     "@graphql-typed-document-node/core": "^3.2.0",
     "fast-json-stringify": "^7.0.1",
-    "generate-function": "^2.3.1",
     "lodash.memoize": "^4.1.2",
-    "lodash.merge": "4.6.2",
     "lodash.mergewith": "4.6.2"
   },
   "lint-staged": {

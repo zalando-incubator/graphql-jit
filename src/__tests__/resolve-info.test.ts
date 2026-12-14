@@ -1,7 +1,112 @@
-import { DocumentNode, GraphQLSchema, parse, validate } from "graphql";
+import {
+  assertObjectType,
+  DocumentNode,
+  execute,
+  GraphQLSchema,
+  parse,
+  validate
+} from "graphql";
 import { makeExecutableSchema } from "@graphql-tools/schema";
 import { compileQuery, isCompiledQuery } from "../execution";
 import { fieldExpansionEnricher } from "../resolve-info";
+
+test.each([
+  ["direct", "child { a } child { b }"],
+  ["direct reversed", "child { b } child { a }"],
+  ["aliased", "left: child { a } right: child { b }"],
+  ["mixed", "...Children ... on Node { child { c } } child { b }"],
+  ["mixed reversed", "child { b } ... on Node { child { c } } ...Children"],
+  ["deep", "child { child { child { a } } } child { child { child { b } } }"],
+  ["abstract", "child { a } child { ... on Node { b } ... on Other { c } }"],
+  [
+    "disjoint abstract fragment",
+    "child { a ... on NodeOnly { c } } child { b }"
+  ]
+])("merges %s expansion by schema field name", async (mode, selections) => {
+  const abstract = mode === "abstract" || mode === "disjoint abstract fragment";
+  function node(typename: string, depth: number): any {
+    return {
+      __typename: typename,
+      a: 1,
+      b: 2,
+      c: 3,
+      child: depth === 0 ? null : node(typename, depth - 1)
+    };
+  }
+  const schema = makeExecutableSchema({
+    typeDefs: `
+      type Query { root: Node sibling: Node }
+      interface Child { a: Int b: Int c: Int }
+      interface NodeOnly { c: Int }
+      type Node implements Child & NodeOnly { child: ${
+        abstract ? "Child" : "Node"
+      } a: Int b: Int c: Int }
+      type Other implements Child { a: Int b: Int c: Int }
+    `
+  });
+  const mixed = mode.startsWith("mixed");
+  const document = parse(`
+    query Main { root { ${selections} } ${
+      mixed ? "sibling { ...Children }" : ""
+    } }
+    ${
+      mixed
+        ? "query Other { sibling { ...Children } } fragment Children on Node { child { a } }"
+        : ""
+    }
+  `);
+  expect(validate(schema, document)).toEqual([]);
+  const expansions: Record<string, any> = {};
+  const { root, sibling } = assertObjectType(schema.getQueryType()).getFields();
+  root.resolve = sibling.resolve = (_root, _args, typename, info) => {
+    expansions[info.fieldName] = (info as any).fieldExpansion;
+    const value = node("Node", 3);
+    if (abstract) value.child.__typename = typename;
+    return value;
+  };
+  const compiled = compileQuery(schema, document, "Main", {
+    resolverInfoEnricher: fieldExpansionEnricher
+  });
+  if (!isCompiledQuery(compiled)) throw compiled;
+
+  // GraphQL.js has already applied fragment conditions and collected response
+  // keys. Fold the two aliased child responses back under their schema name.
+  for (const type of abstract ? ["Node", "Other"] : ["Node"]) {
+    const reference = await execute({
+      schema,
+      document,
+      operationName: "Main",
+      contextValue: type
+    });
+    expect(reference.errors).toBeUndefined();
+    const data = reference.data as any;
+    const expected =
+      mode === "aliased"
+        ? { child: { ...data.root.left, ...data.root.right } }
+        : data.root;
+    function checkFields(expansion: any, result: any, childType: string) {
+      expect(Object.keys(expansion).sort()).toEqual(Object.keys(result).sort());
+      if (result.child)
+        checkFields(expansion.child[childType], result.child, "Node");
+    }
+    for (let request = 0; request < 2; request++) {
+      await compiled.query(undefined, type, {});
+      checkFields(expansions.root.Node, expected, type);
+      if (mixed) checkFields(expansions.sibling.Node, data.sibling, "Node");
+    }
+    if (mixed) {
+      expansions.root.Node.child.Node.extra = {};
+      await compiled.query(undefined, type, {});
+      checkFields(expansions.sibling.Node, data.sibling, "Node");
+      const other = compileQuery(schema, document, "Other", {
+        resolverInfoEnricher: fieldExpansionEnricher
+      });
+      if (!isCompiledQuery(other)) throw other;
+      await other.query(undefined, type, {});
+      checkFields(expansions.sibling.Node, data.sibling, "Node");
+    }
+  }
+});
 
 describe("resolver info", () => {
   let inf: any;
@@ -217,6 +322,7 @@ describe("resolver info", () => {
               b
               ... on Foo {
                 c
+                d { f }
                 ...fooFragment1
               }
             }
@@ -224,6 +330,7 @@ describe("resolver info", () => {
           fragment fooFragment1 on Foo {
             a
             b
+            d { e }
           }
           `
           )
@@ -240,6 +347,16 @@ describe("resolver info", () => {
               },
               "c": {
                 Symbol(LeafFieldSymbol): true,
+              },
+              "d": {
+                "Bar": {
+                  "e": {
+                    Symbol(LeafFieldSymbol): true,
+                  },
+                  "f": {
+                    Symbol(LeafFieldSymbol): true,
+                  },
+                },
               },
             },
           }

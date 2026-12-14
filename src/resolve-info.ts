@@ -1,10 +1,7 @@
-import { genFn } from "./generate.js";
 import {
   doTypesOverlap,
   type FieldNode,
   type GraphQLCompositeType,
-  GraphQLError,
-  GraphQLInterfaceType,
   type GraphQLNamedType,
   GraphQLObjectType,
   type GraphQLOutputType,
@@ -21,7 +18,7 @@ import {
 } from "graphql";
 import memoize from "lodash.memoize";
 import mergeWith from "lodash.mergewith";
-import { memoize2, memoize4 } from "./memoize.js";
+import { memoize2 } from "./memoize.js";
 
 // TODO(boopathi): Use negated types to express
 // Enrichments<T> = { [key in (string & not keyof GraphQLResolveInfo)]: T[key] }
@@ -72,9 +69,9 @@ export function isLeafField(obj: LeafField | FieldExpansion): obj is LeafField {
 }
 
 /**
- * Compute the GraphQLJitResolveInfo's `fieldExpansion` and return a function
- * that returns the computed resolveInfo. This thunk is registered in
- * context.dependencies for the field's resolveInfoName
+ * Run the optional enricher while planning and return a thunk that materializes
+ * fresh resolve info for each resolver call. The return type preserves the
+ * declaration exposed by the resolve-info subpath.
  */
 export function createResolveInfoThunk<T>(
   {
@@ -95,152 +92,247 @@ export function createResolveInfoThunk<T>(
     fieldNodes: FieldNode[];
   },
   enricher?: (inp: ResolveInfoEnricherInput) => T
-) {
-  let enrichedInfo = {};
-  if (typeof enricher === "function") {
-    enrichedInfo =
-      enricher({
-        fieldName,
-        fieldNodes,
-        returnType: fieldType,
-        parentType,
-        schema,
-        fragments,
-        operation
-      }) || {};
-    if (typeof enrichedInfo !== "object" || Array.isArray(enrichedInfo)) {
-      enrichedInfo = {};
-    }
-  }
-  const gen = genFn();
-  gen(`return function getGraphQLResolveInfo(rootValue, variableValues, path) {
-      return {
+): any {
+  const enrichment =
+    typeof enricher === "function"
+      ? enricher({
           fieldName,
           fieldNodes,
           returnType: fieldType,
           parentType,
-          path,
           schema,
           fragments,
-          rootValue,
-          operation,
-          variableValues,`);
-  Object.keys(enrichedInfo).forEach((key) => {
-    gen(`${key}: enrichedInfo["${key}"],\n`);
-  });
-  gen(`};};`);
-  // eslint-disable-next-line
-  return new Function(
-    "fieldName",
-    "fieldNodes",
-    "fieldType",
-    "parentType",
-    "schema",
-    "fragments",
-    "operation",
-    "enrichedInfo",
-    gen.toString()
-  ).call(
-    null,
-    fieldName,
-    fieldNodes,
-    fieldType,
-    parentType,
-    schema,
-    fragments,
-    operation,
-    enrichedInfo
-  );
-}
-
-export function fieldExpansionEnricher(input: ResolveInfoEnricherInput) {
-  const { schema, fragments, returnType, fieldNodes } = input;
-  const fieldExpansion: FieldExpansion | LeafField = {};
-
-  for (const fieldNode of fieldNodes) {
-    deepMerge(
-      fieldExpansion,
-      memoizedExpandFieldNode(schema, fragments, fieldNode, returnType)
-    );
+          operation
+        })
+      : undefined;
+  const enrichedInfo =
+    enrichment !== null &&
+    typeof enrichment === "object" &&
+    !Array.isArray(enrichment)
+      ? (enrichment as Record<string, unknown>)
+      : {};
+  // Capture the shape once, including for an enricher that returns a proxy.
+  // Read its values only at execution, in the captured key order.
+  const keys = Object.keys(enrichedInfo);
+  if (keys.length === 1 && keys[0] === "fieldExpansion") {
+    return function getGraphQLResolveInfo(
+      rootValue: unknown,
+      variableValues: unknown,
+      path: unknown
+    ) {
+      return {
+        fieldName,
+        fieldNodes,
+        returnType: fieldType,
+        parentType,
+        path,
+        schema,
+        fragments,
+        rootValue,
+        operation,
+        variableValues,
+        fieldExpansion: enrichedInfo.fieldExpansion
+      };
+    };
   }
 
-  return {
-    fieldExpansion
+  const base = function getGraphQLResolveInfo(
+    rootValue: unknown,
+    variableValues: unknown,
+    path: unknown
+  ) {
+    return {
+      fieldName,
+      fieldNodes,
+      returnType: fieldType,
+      parentType,
+      path,
+      schema,
+      fragments,
+      rootValue,
+      operation,
+      variableValues
+    };
+  };
+  if (keys.length === 0) return base;
+
+  return function getGraphQLResolveInfo(
+    rootValue: unknown,
+    variableValues: unknown,
+    path: unknown
+  ) {
+    const info = base(rootValue, variableValues, path);
+    for (const key of keys) {
+      // Match literal data properties without invoking inherited setters.
+      const descriptor = {
+        __proto__: null,
+        value: enrichedInfo[key],
+        writable: true,
+        enumerable: true,
+        configurable: true
+      };
+      Object.defineProperty(info, key, descriptor);
+    }
+    return info;
+  };
+}
+
+const compileExpansions = new WeakMap<
+  FragmentsType,
+  Map<GraphQLSchema, ReturnType<typeof createFieldExpansionEnricher>>
+>();
+
+/** Associate the compiler's fresh fragment table with this planning pass. */
+export function withFieldExpansionScope<T>(
+  fragments: FragmentsType,
+  plan: () => T
+): T {
+  compileExpansions.set(fragments, new Map());
+  try {
+    return plan();
+  } finally {
+    compileExpansions.delete(fragments);
+  }
+}
+
+export function fieldExpansionEnricher(input: ResolveInfoEnricherInput): {
+  fieldExpansion: FieldExpansion;
+} {
+  // A field without a selection set has no expansion to cache or copy.
+  if (
+    input.fieldNodes.length === 1 &&
+    input.fieldNodes[0].selectionSet == null
+  ) {
+    return { fieldExpansion: {} };
+  }
+  const { schema, fragments } = input;
+  // A custom hook may delegate to the built-in; it still runs once per field.
+  const scope = compileExpansions.get(fragments);
+  let enrich = scope?.get(schema);
+  if (enrich === undefined) {
+    enrich = createFieldExpansionEnricher(schema, fragments);
+    scope?.set(schema, enrich);
+  }
+  return enrich(input);
+}
+
+/** Cache syntax expansions, never values exposed to a resolver. */
+function createFieldExpansionEnricher(
+  schema: GraphQLSchema,
+  fragments: FragmentsType
+) {
+  const fields = new WeakMap<
+    FieldNode,
+    Map<GraphQLOutputType, FieldExpansion>
+  >();
+  const leafNodes = new WeakMap<FieldNode, LeafField>();
+  const selections = new WeakMap<
+    SelectionSetNode,
+    Map<GraphQLCompositeType, TypeExpansion>
+  >();
+
+  function expandField(
+    node: FieldNode,
+    fieldType: GraphQLOutputType
+  ): FieldExpansion | LeafField {
+    if (node.selectionSet == null) {
+      let leaf = leafNodes.get(node);
+      if (leaf === undefined) leafNodes.set(node, (leaf = createLeafField({})));
+      return leaf;
+    }
+    let byType = fields.get(node);
+    if (byType === undefined) fields.set(node, (byType = new Map()));
+    const previous = byType.get(fieldType);
+    if (previous !== undefined) return previous;
+    const type = memoizedResolveEndType(fieldType) as GraphQLCompositeType;
+    const expansion: FieldExpansion = {};
+    if (isObjectType(type)) {
+      expansion[type.name] = expandSelections(type, node.selectionSet);
+    } else {
+      for (const possibleType of memoizedGetPossibleTypes(schema, type)) {
+        if (!isUnionType(possibleType)) {
+          expansion[possibleType.name] = expandSelections(
+            possibleType,
+            node.selectionSet
+          );
+        }
+      }
+    }
+    byType.set(fieldType, expansion);
+    return expansion;
+  }
+
+  function expandSelections(
+    parentType: GraphQLCompositeType,
+    selectionSet: SelectionSetNode
+  ): TypeExpansion {
+    let byType = selections.get(selectionSet);
+    if (byType === undefined)
+      selections.set(selectionSet, (byType = new Map()));
+    let expansion = byType.get(parentType);
+    if (expansion === undefined) {
+      expansion = expandFieldNodeType(
+        schema,
+        fragments,
+        parentType,
+        selectionSet,
+        expandField,
+        expandSelections
+      );
+      byType.set(parentType, expansion);
+    }
+    return expansion;
+  }
+
+  return function enrich({ returnType, fieldNodes }: ResolveInfoEnricherInput) {
+    let fieldExpansion: FieldExpansion | undefined;
+    let leaves: Map<LeafField, LeafField> | undefined;
+    for (const fieldNode of fieldNodes) {
+      const expansion = expandField(fieldNode, returnType);
+      if (isLeafField(expansion)) continue;
+      leaves ??= new Map();
+      if (fieldExpansion === undefined) {
+        const copy = copyExpansion(expansion, leaves);
+        if (copy !== undefined) {
+          fieldExpansion = copy as FieldExpansion;
+          continue;
+        }
+        fieldExpansion = {};
+      }
+      deepMerge(fieldExpansion, expansion, leaves);
+    }
+    return { fieldExpansion: fieldExpansion ?? {} };
   };
 }
 
 type FragmentsType = GraphQLResolveInfo["fragments"];
 type GraphQLNamedOutputType = GraphQLNamedType & GraphQLOutputType;
-type GraphQLObjectLike = GraphQLInterfaceType | GraphQLObjectType;
-
-const MEMOIZATION = true;
-
-const memoizedGetReturnType = MEMOIZATION
-  ? memoize2(getReturnType)
-  : getReturnType;
-const memoizedHasField = MEMOIZATION ? memoize2(hasField) : hasField;
-const memoizedResolveEndType = MEMOIZATION
-  ? memoize(resolveEndType)
-  : resolveEndType;
-const memoizedGetPossibleTypes = MEMOIZATION
-  ? memoize2(getPossibleTypes)
-  : getPossibleTypes;
-const memoizedExpandFieldNodeType = MEMOIZATION
-  ? memoize4(expandFieldNodeType)
-  : expandFieldNodeType;
-const memoizedExpandFieldNode = MEMOIZATION
-  ? memoize4(expandFieldNode)
-  : expandFieldNode;
-
-function expandFieldNode(
-  schema: GraphQLSchema,
-  fragments: FragmentsType,
-  node: FieldNode,
-  fieldType: GraphQLOutputType
-): FieldExpansion | LeafField {
-  if (node.selectionSet == null) {
-    return createLeafField({});
-  }
-
-  // there is a selectionSet which makes the fieldType a CompositeType
-  const typ = memoizedResolveEndType(fieldType) as GraphQLCompositeType;
-  const possibleTypes = memoizedGetPossibleTypes(schema, typ);
-
-  const fieldExpansion: FieldExpansion = {};
-  for (const possibleType of possibleTypes) {
-    if (!isUnionType(possibleType)) {
-      fieldExpansion[possibleType.name] = memoizedExpandFieldNodeType(
-        schema,
-        fragments,
-        possibleType,
-        node.selectionSet
-      );
-    }
-  }
-
-  return fieldExpansion;
-}
+const memoizedResolveEndType = memoize(resolveEndType);
+const memoizedGetPossibleTypes = memoize2(getPossibleTypes);
 
 function expandFieldNodeType(
   schema: GraphQLSchema,
   fragments: FragmentsType,
   parentType: GraphQLCompositeType,
-  selectionSet: SelectionSetNode
+  selectionSet: SelectionSetNode,
+  expandField: (
+    node: FieldNode,
+    type: GraphQLOutputType
+  ) => FieldExpansion | LeafField,
+  expandSelections: (
+    type: GraphQLCompositeType,
+    selectionSet: SelectionSetNode
+  ) => TypeExpansion
 ): TypeExpansion {
   const typeExpansion: TypeExpansion = {};
+  const fields = isUnionType(parentType) ? undefined : parentType.getFields();
 
   for (const selection of selectionSet.selections) {
     if (selection.kind === Kind.FIELD) {
-      if (
-        !isUnionType(parentType) &&
-        memoizedHasField(parentType, selection.name.value)
-      ) {
-        typeExpansion[selection.name.value] = memoizedExpandFieldNode(
-          schema,
-          fragments,
-          selection,
-          memoizedGetReturnType(parentType, selection.name.value)
-        );
+      const name = selection.name.value;
+      if (fields !== undefined && Object.hasOwn(fields, name)) {
+        const type = memoizedResolveEndType(fields[name].type);
+        mergeSelection(typeExpansion, name, expandField(selection, type));
       }
     } else {
       const selectionSet =
@@ -259,32 +351,45 @@ function expandFieldNodeType(
               fragments[selection.name.value].typeCondition.name.value
             ) as GraphQLCompositeType);
 
-      /**
-       * nextType (comes from query) is the type extracted from the fragment
-       * parentType (comes from schema) is the possibleType for which we are filling fields
-       *
-       * if the type from query (nextType) is the same as the type we are filling (parentType)
-       * or
-       * if the type from query (nextType) is an abstract type - this case is when we jump
-       * to a super type or sub type. Here we maintain the context (parentType) for which
-       * we are filling the fields. The super type / sub type will be filled in its own
-       * pass.
-       */
-      if (nextType === parentType || isAbstractType(nextType)) {
-        deepMerge(
-          typeExpansion,
-          memoizedExpandFieldNodeType(
-            schema,
-            fragments,
-            parentType,
-            selectionSet
-          )
-        );
+      // Keep using the type whose expansion we are building. Abstract fragment
+      // conditions can contribute fields only where the two types overlap.
+      if (
+        nextType === parentType ||
+        (isAbstractType(nextType) &&
+          doTypesOverlap(schema, parentType, nextType))
+      ) {
+        const fragment = expandSelections(parentType, selectionSet);
+        for (const name of Object.keys(fragment)) {
+          mergeSelection(typeExpansion, name, fragment[name]);
+        }
       }
     }
   }
 
   return typeExpansion;
+}
+
+function mergeSelection(
+  dest: TypeExpansion,
+  name: string,
+  incoming: FieldExpansion | LeafField
+): void {
+  if (Object.hasOwn(dest, name)) {
+    const current = dest[name];
+    if (
+      !isLeafField(current) &&
+      !isLeafField(incoming) &&
+      current !== incoming
+    ) {
+      // Both branches may be shared with another use of the same syntax.
+      const merged: FieldExpansion = {};
+      deepMerge(merged, current);
+      deepMerge(merged, incoming);
+      dest[name] = merged;
+    }
+  } else {
+    dest[name] = incoming;
+  }
 }
 
 /**
@@ -336,28 +441,6 @@ function getPossibleTypes(
 }
 
 /**
- * Given an (Object|Interface)Type, and a fieldName, find the
- * appropriate `end` return type for the field in the Composite Type.
- *
- * Note: The `end` return type is the type by unwrapping non-null types
- * and list types. Check `resolveEndType`
- */
-function getReturnType(
-  parentType: GraphQLObjectLike,
-  fieldName: string
-): GraphQLNamedOutputType {
-  const fields = parentType.getFields();
-  if (!Object.prototype.hasOwnProperty.call(fields, fieldName)) {
-    throw new GraphQLError(
-      `Field "${fieldName}" does not exist in "${parentType.name}"`
-    );
-  }
-
-  const outputType = fields[fieldName].type;
-  return memoizedResolveEndType(outputType);
-}
-
-/**
  * Resolve to the end type of the Output type unwrapping non-null types and lists
  */
 function resolveEndType(typ: GraphQLOutputType): GraphQLNamedOutputType {
@@ -367,14 +450,127 @@ function resolveEndType(typ: GraphQLOutputType): GraphQLNamedOutputType {
   return typ;
 }
 
-function hasField(typ: GraphQLObjectLike, fieldName: string) {
-  return Object.prototype.hasOwnProperty.call(typ.getFields(), fieldName);
+/** Preserve marker identity within an expansion, but never between results. */
+function copyLeaf(value: LeafField, leaves: Map<LeafField, LeafField>) {
+  let copy = leaves.get(value);
+  if (copy === undefined) {
+    copy = { ...value };
+    leaves.set(value, copy);
+  }
+  return copy;
 }
 
-// This is because lodash does not support merging keys
-// which are symbols. We require them for leaf fields
-function deepMerge<TObject, TSource>(obj: TObject, src: TSource) {
-  mergeWith(obj, src, (objValue, srcValue): LeafField | undefined => {
+function copyExpansion(
+  source: object,
+  leaves: Map<LeafField, LeafField>
+): ExpansionMap | undefined {
+  if (!isExpansionMap(source)) return undefined;
+  const copy: ExpansionMap = {};
+  for (const key in source) {
+    if (!Object.hasOwn(source, key) || key === "__proto__") return undefined;
+    const value = source[key];
+    if (typeof value !== "object" || value === null) return undefined;
+    if (hasLeafMarker(value)) {
+      copy[key] = copyLeaf(value, leaves);
+      continue;
+    }
+    const child = copyExpansion(value, leaves);
+    if (child === undefined) return undefined;
+    copy[key] = child;
+  }
+  return copy;
+}
+
+type ExpansionMap = Record<string, unknown>;
+
+/** Merge the expansion tree directly; only unusual entries need a generic merge. */
+function deepMerge(
+  dest: FieldExpansion | TypeExpansion,
+  src: object,
+  leaves?: Map<LeafField, LeafField>
+) {
+  if (
+    !isExpansionMap(dest) ||
+    !isExpansionMap(src) ||
+    Object.keys(Object.prototype).length > 0
+  ) {
+    mergeLegacy(dest, src, leaves);
+    return;
+  }
+  mergeMaps(dest, src, leaves);
+}
+
+function isExpansionMap(value: unknown): value is ExpansionMap {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === Object.prototype
+  );
+}
+
+function hasLeafMarker(value: unknown): value is LeafField {
+  return value != null && Object.hasOwn(value, LeafFieldSymbol);
+}
+
+/** Copy into a new branch without testing for overlapping destination keys. */
+function copyMergeBranch(
+  source: ExpansionMap,
+  leaves: Map<LeafField, LeafField> | undefined
+): ExpansionMap {
+  const copy: ExpansionMap = {};
+  for (const key of Object.keys(source)) {
+    const value = source[key];
+    if (key in copy || key === "__proto__") {
+      mergeLegacy(copy, { [key]: value }, leaves);
+    } else if (hasLeafMarker(value)) {
+      copy[key] = leaves === undefined ? value : copyLeaf(value, leaves);
+    } else if (isExpansionMap(value)) {
+      copy[key] = copyMergeBranch(value, leaves);
+    } else {
+      mergeLegacy(copy, { [key]: value }, leaves);
+    }
+  }
+  return copy;
+}
+
+function mergeMaps(
+  dest: ExpansionMap,
+  src: ExpansionMap,
+  leaves?: Map<LeafField, LeafField>
+) {
+  if (dest === src) return;
+  for (const key of Object.keys(src)) {
+    const incoming = src[key];
+    const current = dest[key];
+    if (key === "__proto__" || (key in dest && !Object.hasOwn(dest, key))) {
+      mergeLegacy(dest, { [key]: incoming }, leaves);
+    } else if (hasLeafMarker(current)) {
+      if (hasLeafMarker(incoming)) {
+        dest[key] = { ...current, ...incoming };
+      }
+    } else if (hasLeafMarker(incoming)) {
+      dest[key] = leaves === undefined ? incoming : copyLeaf(incoming, leaves);
+    } else if (isExpansionMap(incoming)) {
+      if (current === undefined) {
+        dest[key] = copyMergeBranch(incoming, leaves);
+      } else if (isExpansionMap(current)) {
+        mergeMaps(current, incoming, leaves);
+      } else {
+        mergeLegacy(dest, { [key]: incoming }, leaves);
+      }
+    } else {
+      mergeLegacy(dest, { [key]: incoming }, leaves);
+    }
+  }
+}
+
+// lodash does not copy symbol keys; the customizer preserves the leaf marker.
+function mergeLegacy(
+  dest: object,
+  src: object,
+  leaves?: Map<LeafField, LeafField>
+) {
+  mergeWith(dest, src, (objValue, srcValue): LeafField | undefined => {
     if (isLeafField(objValue)) {
       if (isLeafField(srcValue)) {
         return {
@@ -382,12 +578,10 @@ function deepMerge<TObject, TSource>(obj: TObject, src: TSource) {
           ...srcValue
         };
       }
-
       return objValue;
     } else if (isLeafField(srcValue)) {
-      return srcValue;
+      return leaves === undefined ? srcValue : copyLeaf(srcValue, leaves);
     }
-
     return undefined;
   });
 }

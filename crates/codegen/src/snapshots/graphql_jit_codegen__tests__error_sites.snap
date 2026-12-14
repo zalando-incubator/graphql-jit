@@ -1,0 +1,64 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "format!(\"{}\\n\\n{tables}\", compiled.source.trim_end())"
+---
+return function query(c){"use strict";let j1=false;(c.data={"me":((j1=true),null)});if(j1){c.rt.callResolver(c,(()=>(c.resolvers["Query$account$Resolver"](c.rootValue,{},c.context,c.resolveInfos["info1"](c.rootValue,c.variables,{key:"me",prev:void 0})))),((v)=>(r1(c,c.data,v))),((e,report)=>((c.data["me"]=report(c,e,0)))));}return c.rt.finalizeResult(c);};function read0(c,parent,site){try{const v=parent["id"];return c.rt.nonNullLeaf(c,v,site,c.serializers["IDSerializer"]);}catch(e){return c.rt.completionError(c,e,site);}}function r1(c,a,v){(a["me"]=((v==null)?c.rt.nullError(c,0):((v instanceof Error)?c.rt.fieldError(c,v,0):c.rt.completeType(c,c.isTypeOfs["AccountIsTypeOf"](v,c.context,c.resolveInfos["info1"](c.rootValue,c.variables,{key:"me",prev:void 0})),((passed)=>{if((!passed)){return c.rt.typeOfError(c,v,0);}const o={"identifier":read0(c,v,1)};return o;}),((result)=>((a["me"]=result))),0))));}
+
+{
+  "bindings": [
+    {
+      "field": 1,
+      "key": "Query$account$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 1,
+      "key": "info1",
+      "table": "resolveInfos"
+    },
+    {
+      "key": "AccountIsTypeOf",
+      "table": "isTypeOfs",
+      "type": "Account"
+    },
+    {
+      "key": "IDSerializer",
+      "table": "serializers",
+      "type": "ID"
+    }
+  ],
+  "sites": [
+    {
+      "dest": "nullErrors",
+      "field": "Query.(account,account)",
+      "locations": [
+        {
+          "column": 3,
+          "line": 3
+        },
+        {
+          "column": 3,
+          "line": 4
+        }
+      ],
+      "path": [
+        "me"
+      ],
+      "type": "Account"
+    },
+    {
+      "dest": "nullErrors",
+      "field": "Account.id",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "me",
+        "identifier"
+      ]
+    }
+  ]
+}

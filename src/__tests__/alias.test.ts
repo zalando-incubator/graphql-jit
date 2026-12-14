@@ -247,3 +247,13 @@ describe("alias resolveinfo", () => {
     ).toBeDefined();
   });
 });
+
+test("preserves the legacy response shape for a __proto__ alias", async () => {
+  const { data, errors } = await executeQuery(
+    BlogSchema,
+    parse("{ article(id: 1) { __proto__: __typename title } }")
+  );
+  expect(errors).toBeUndefined();
+  expect(Object.keys(data.article)).toEqual(["title"]);
+  expect(Object.getPrototypeOf(data.article)).toBe(Object.prototype);
+});

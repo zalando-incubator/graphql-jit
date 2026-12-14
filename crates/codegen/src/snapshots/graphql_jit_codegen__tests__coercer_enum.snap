@@ -1,0 +1,43 @@
+---
+source: crates/codegen/src/tests.rs
+expression: source.trim_end()
+---
+(()=> {
+  const hasOwn=Object.prototype.hasOwnProperty;
+  const path0={prev:void 0,key:"color"};
+  const loc0=[{line:2,column:3}];
+  return function getVariables(input) {
+    try {
+      const errors=[];
+      const coerced={};
+      let variable0=input["color"];
+      const inputProto=Object.getPrototypeOf(input);
+      const inherits=((inputProto!==Object.prototype)&&(inputProto!==null));
+      if(((variable0!==void 0)&&inherits&&(!hasOwn.call(input,"color")))) {
+        (variable0=void 0);
+      }
+      if((variable0==null)) {
+        if(hasOwn.call(input,"color")) {
+          (coerced["color"]=null);
+        }
+      } else {
+        if(((typeof variable0)==="string")) {
+          const enumValue=deps[0](variable0);
+          if(enumValue) {
+            (coerced["color"]=enumValue.value);
+          } else {
+            rt.invalid(errors,loc0,path0,variable0,"Expected type Color.");
+          }
+        } else {
+          rt.invalid(errors,loc0,path0,variable0,"Expected type Color.");
+        }
+      }
+      if(errors.length) {
+        return {errors,coerced:void 0};
+      }
+      return {errors:void 0,coerced};
+    } catch(error) {
+      return rt.caught(error);
+    }
+  };
+})();

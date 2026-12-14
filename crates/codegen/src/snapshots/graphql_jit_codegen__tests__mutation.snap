@@ -1,0 +1,72 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "format!(\"{}\\n\\n{tables}\", compiled.source.trim_end())"
+---
+return function query(c){"use strict";(c.queue=[]);let j0=false;let j1=false;(c.data={"create":((j0=true),null),"publish":((j1=true),null)});if(j0){c.queue.push(m0);}if(j1){c.queue.push(m1);}(c.finalResolve=(()=>{}));(c.resolve=((c)=>{if(((c.jobCounter>=c.queue.length)||c.literals.nullsResponse(c.nullErrors))){c.finalResolve(c);return void 0;}c.queue[(c.jobCounter++)](c);}));if((c.queue.length>0)){(c.jobCounter=1);c.queue[0](c);}if((c.promiseCounter>0)){return new Promise(((resolve)=>((c.finalResolve=resolve))));}};function r0(c,a,v){(a["create"]=c.rt.nonNullLeaf(c,v,0,c.serializers["IDSerializer"]));}function m0(c){c.rt.callResolver(c,(()=>(c.resolvers["Mutation$create$Resolver"](c.rootValue,{},c.context,c.resolveInfos["info0"](c.rootValue,c.variables,{key:"create",prev:void 0})))),((v)=>(r0(c,c.data,v))),((e,report)=>((c.data["create"]=report(c,e,0)))));if((c.promiseCounter===0)){c.resolve(c);}}function r1(c,a,v){(a["publish"]=c.rt.leaf(c,v,1,c.serializers["BooleanSerializer"]));}function m1(c){c.rt.callResolver(c,(()=>(c.resolvers["Mutation$publish$Resolver"](c.rootValue,{},c.context,c.resolveInfos["info1"](c.rootValue,c.variables,{key:"publish",prev:void 0})))),((v)=>(r1(c,c.data,v))),((e,report)=>((c.data["publish"]=report(c,e,1)))));if((c.promiseCounter===0)){c.resolve(c);}}
+
+{
+  "bindings": [
+    {
+      "key": "nullsResponse",
+      "table": "literals"
+    },
+    {
+      "field": 0,
+      "key": "Mutation$create$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 0,
+      "key": "info0",
+      "table": "resolveInfos"
+    },
+    {
+      "key": "IDSerializer",
+      "table": "serializers",
+      "type": "ID"
+    },
+    {
+      "field": 1,
+      "key": "Mutation$publish$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 1,
+      "key": "info1",
+      "table": "resolveInfos"
+    },
+    {
+      "key": "BooleanSerializer",
+      "table": "serializers",
+      "type": "Boolean"
+    }
+  ],
+  "sites": [
+    {
+      "dest": "nullErrors",
+      "field": "Mutation.create",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "create"
+      ]
+    },
+    {
+      "dest": "errors",
+      "field": "Mutation.publish",
+      "locations": [
+        {
+          "column": 3,
+          "line": 3
+        }
+      ],
+      "path": [
+        "publish"
+      ]
+    }
+  ]
+}

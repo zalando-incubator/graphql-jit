@@ -1,0 +1,85 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "format!(\"{}\\n\\n{tables}\", compiled.source.trim_end())"
+---
+return function query(c){"use strict";let j2=false;(c.data={"search":((j2=true),null)});if(j2){c.rt.callResolver(c,(()=>(c.resolvers["Query$search$Resolver"](c.rootValue,{},c.context,c.resolveInfos["info2"](c.rootValue,c.variables,{key:"search",prev:void 0})))),((v)=>(r2(c,c.data,v))),((e,report)=>((c.data["search"]=report(c,e,0)))));}return c.rt.finalizeResult(c);};function r2(c,a,v){(a["search"]=((v==null)?null:((v instanceof Error)?c.rt.fieldError(c,v,0):((callValue,fieldInfo,callPath)=>{const write=((result)=>((a["search"]=result)));return c.rt.completeType(c,c.typeResolvers["SearchResultTypeResolver"](callValue,c.context,fieldInfo),((nodeType)=>{switch(c.rt.typeName(c,nodeType,0)){case "User":{const o=((callValue==null)?null:((callValue instanceof Error)?c.rt.fieldError(c,callValue,1):{"__typename":"User"}));return o;}case "Photo":{return p0(c,callValue,callPath);}case null:{return null;}default:{return c.rt.typeError(c,nodeType,0);}}}),write,0);})(v,c.resolveInfos["info2"](c.rootValue,c.variables,{key:"search",prev:void 0}),{key:"search",prev:void 0}))));}function read0(c,parent,site,path){try{const v=parent["width"];return c.rt.leaf(c,v,site,c.serializers["IntSerializer"],path);}catch(e){return c.rt.completionError(c,e,site,path);}}function p0(c,v,path){const o=((v==null)?null:((v instanceof Error)?c.rt.fieldError(c,v,2,path):{"width":read0(c,v,3,path)}));return o;}
+
+{
+  "bindings": [
+    {
+      "field": 2,
+      "key": "Query$search$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 2,
+      "key": "info2",
+      "table": "resolveInfos"
+    },
+    {
+      "key": "SearchResultTypeResolver",
+      "table": "typeResolvers",
+      "type": "SearchResult"
+    },
+    {
+      "key": "IntSerializer",
+      "table": "serializers",
+      "type": "Int"
+    }
+  ],
+  "sites": [
+    {
+      "dest": "errors",
+      "field": "Query.search",
+      "locations": [
+        {
+          "column": 3,
+          "line": 4
+        }
+      ],
+      "path": [
+        "search"
+      ],
+      "type": "SearchResult"
+    },
+    {
+      "dest": "errors",
+      "field": "Query.search",
+      "locations": [
+        {
+          "column": 3,
+          "line": 4
+        }
+      ],
+      "path": [
+        "search"
+      ]
+    },
+    {
+      "base": true,
+      "dest": "errors",
+      "field": "Photo.search",
+      "locations": [
+        {
+          "column": 3,
+          "line": 4
+        }
+      ],
+      "path": []
+    },
+    {
+      "base": true,
+      "dest": "errors",
+      "field": "Photo.width",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "width"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "format!(\"{}\\n\\n{tables}\", compiled.source.trim_end())"
+---
+return function query(c){"use strict";let j0=false;(c.data={"greeting":((j0=true),null)});if(j0){c.rt.callResolver(c,(()=>(c.resolvers["Query$greeting$Resolver"](c.rootValue,{},c.context,c.resolveInfos["info0"](c.rootValue,c.variables,{key:"greeting",prev:void 0})))),((v)=>(r0(c,c.data,v))),((e,report)=>((c.data["greeting"]=report(c,e,0)))));}return c.rt.finalizeResult(c);};function r0(c,a,v){(a["greeting"]=c.rt.leaf(c,v,0,c.serializers["StringSerializer"]));}
+
+{
+  "bindings": [
+    {
+      "field": 0,
+      "key": "Query$greeting$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 0,
+      "key": "info0",
+      "table": "resolveInfos"
+    },
+    {
+      "key": "StringSerializer",
+      "table": "serializers",
+      "type": "String"
+    }
+  ],
+  "sites": [
+    {
+      "dest": "errors",
+      "field": "Query.greeting",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "greeting"
+      ]
+    }
+  ]
+}

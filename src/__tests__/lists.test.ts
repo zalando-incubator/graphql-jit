@@ -3,6 +3,8 @@
  */
 
 import {
+  buildSchema,
+  execute,
   GraphQLID,
   GraphQLInt,
   GraphQLList,
@@ -20,6 +22,58 @@ const resolved = Promise.resolve.bind(Promise);
 
 // rejected() is shorthand for Promise.reject()
 const rejected = Promise.reject.bind(Promise);
+
+test.each([
+  ["sync sibling", "[String]", () => [rejected(new Error("boom")), "ok"]],
+  [
+    "async sibling first",
+    "[String]",
+    () => [
+      Promise.resolve().then(() => rejected(new Error("boom"))),
+      resolved("ok")
+    ]
+  ],
+  [
+    "async rejection first",
+    "[String]",
+    () => [rejected(new Error("boom")), Promise.resolve().then(() => "ok")]
+  ],
+  [
+    "nested list",
+    "[[String]]",
+    () => [[rejected(new Error("boom")), "ok"], ["other"]]
+  ],
+  [
+    "rejected inner list",
+    "[[String]]",
+    () => [rejected(new Error("boom")), ["ok"]]
+  ]
+])("keeps a rejected list item in place: %s", async (_name, type, values) => {
+  const schema = buildSchema(`type Query { values: ${type} }`);
+  const document = parse("{ values }");
+  const compiled = compileQuery(schema, document);
+  if (!isCompiledQuery(compiled)) throw compiled;
+  const expected = await execute({
+    schema,
+    document,
+    rootValue: { values: values() }
+  });
+  const result = await compiled.query({ values: values() }, undefined, {});
+  expect(result.data).toStrictEqual({ ...expected.data });
+  expect(
+    result.errors?.map(({ message, path, locations }) => ({
+      message,
+      path,
+      locations
+    }))
+  ).toEqual(
+    expected.errors?.map(({ message, path, locations }) => ({
+      message,
+      path,
+      locations
+    }))
+  );
+});
 
 /**
  * This function creates a test case passed to "it", there's a time delay
@@ -72,6 +126,27 @@ describe("Execute: Accepts any iterable as list value", () => {
       data: { nest: { test: ["one", "2", "true"] } }
     })
   );
+
+  test("closes the iterator when completing an item throws", async () => {
+    const thrown = new Error("then getter failed");
+    const closed = jest.fn();
+    function* items() {
+      try {
+        yield {
+          get then() {
+            throw thrown;
+          }
+        };
+      } finally {
+        closed();
+      }
+    }
+    await check(new GraphQLList(GraphQLString), items(), {
+      data: { nest: { test: null } },
+      errors: [{ message: thrown.message, path: ["nest", "test"] }]
+    })();
+    expect(closed).toHaveBeenCalledTimes(1);
+  });
 
   function getArgs(...args: any[]) {
     return args;
@@ -591,7 +666,7 @@ describe("Execute: Handles nested lists", () => {
       errors: [
         {
           locations: [{ column: 3, line: 1 }],
-          message: "test",
+          message: 'Unexpected error value: "test"',
           path: ["test", 0, 0]
         }
       ]
@@ -694,7 +769,7 @@ describe("Execute: Handles nested lists", () => {
         errors: [
           {
             locations: [{ column: 2, line: 1 }],
-            message: "bad",
+            message: 'Unexpected error value: "bad"',
             path: ["test", 0, 1]
           }
         ]
@@ -721,7 +796,7 @@ describe("Execute: Handles nested lists", () => {
         errors: [
           {
             locations: [{ column: 2, line: 1 }],
-            message: "bad",
+            message: 'Unexpected error value: "bad"',
             path: ["test", 0, 1]
           }
         ]

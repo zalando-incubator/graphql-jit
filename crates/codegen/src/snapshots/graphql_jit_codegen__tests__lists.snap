@@ -1,0 +1,69 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "format!(\"{}\\n\\n{tables}\", compiled.source.trim_end())"
+---
+return function query(c){"use strict";let j0=false;(c.data={"matrix":((j0=true),null)});if(j0){c.rt.callResolver(c,(()=>(c.resolvers["Query$matrix$Resolver"](c.rootValue,{},c.context,c.resolveInfos["info0"](c.rootValue,c.variables,{key:"matrix",prev:void 0})))),((v)=>(r0(c,c.data,v))),((e,report)=>((c.data["matrix"]=report(c,e,0)))));}return c.rt.finalizeResult(c);};function l1(c,a,v,i0,i1){try{(a[i1]=c.rt.nonNullLeaf(c,v,2,c.serializers["IntSerializer"],i0,i1));}catch(e){(a[i1]=c.rt.completionError(c,e,2,i0,i1));}}function loop1(c,items,i0){if((!c.rt.listReady(c,items,1,[i0]))){return null;}const a=[];let i1=0;for(const v of items){if(c.rt.isListItemPromise(v)){c.rt.listItemPromise(c,v,a,i1,2,l1,[i0]);}else{l1(c,a,v,i0,i1);}(i1++);}return a;}function l0(c,a,v,i0){(a[i0]=loop1(c,v,i0));}function r0(c,a,v){(a["matrix"]=c.rt.list(c,v,0,1,l0));}
+
+{
+  "bindings": [
+    {
+      "field": 0,
+      "key": "Query$matrix$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 0,
+      "key": "info0",
+      "table": "resolveInfos"
+    },
+    {
+      "key": "IntSerializer",
+      "table": "serializers",
+      "type": "Int"
+    }
+  ],
+  "sites": [
+    {
+      "dest": "errors",
+      "field": "Query.matrix",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "matrix"
+      ]
+    },
+    {
+      "dest": "errors",
+      "field": "Query.matrix",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "matrix",
+        0
+      ]
+    },
+    {
+      "dest": "nullErrors",
+      "field": "Query.matrix",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "matrix",
+        0,
+        1
+      ]
+    }
+  ]
+}

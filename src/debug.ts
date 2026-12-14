@@ -68,6 +68,17 @@ export function appendSourceURL(source: string, sourceName: string): string {
   return `${source}\n//# sourceURL=${sourceName}`;
 }
 
+export function formatDebugVariableCoercer(
+  expression: string,
+  operationName: string | undefined,
+  options: CompilerDebugOptions
+): string {
+  return appendSourceURL(
+    "return " + formatDebugSource(expression, options.formatSourceCode),
+    createGeneratedSourceName(operationName, options, "variables")
+  );
+}
+
 export function createGeneratedSourceName(
   operationName: string | undefined,
   options: CompilerDebugOptions,

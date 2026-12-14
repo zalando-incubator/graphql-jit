@@ -4,5 +4,5 @@
     "outDir": "./dist/cjs",
     "inlineSources": true
   },
-  "include": ["src/*.ts", "types/**/*.d.ts"]
+  "include": ["src/*.ts", "src/ir/*.ts", "types/**/*.d.ts"]
 }

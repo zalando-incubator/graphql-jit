@@ -1,0 +1,40 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "format!(\"{}\\n\\n{tables}\", compiled.source.trim_end())"
+---
+return function query(c){"use strict";(c.conditions=[]);(c.conditions[0]=(((c.variables["hidden"]===false)&&(c.variables["show"]===true))||(c.variables["override"]===true)));let j0=false;(c.data={"name":(c.conditions[0]?((j0=true),null):void 0)});if(j0){c.rt.callResolver(c,(()=>(c.resolvers["Query$name$Resolver"](c.rootValue,{},c.context,c.resolveInfos["info0"](c.rootValue,c.variables,{key:"name",prev:void 0})))),((v)=>(r0(c,c.data,v))),((e,report)=>((c.data["name"]=report(c,e,0)))));}return c.rt.finalizeResult(c);};function r0(c,a,v){(a["name"]=c.rt.leaf(c,v,0,c.serializers["StringSerializer"]));}
+
+{
+  "bindings": [
+    {
+      "field": 0,
+      "key": "Query$name$Resolver",
+      "table": "resolvers"
+    },
+    {
+      "field": 0,
+      "key": "info0",
+      "table": "resolveInfos"
+    },
+    {
+      "key": "StringSerializer",
+      "table": "serializers",
+      "type": "String"
+    }
+  ],
+  "sites": [
+    {
+      "dest": "errors",
+      "field": "Query.name",
+      "locations": [
+        {
+          "column": 3,
+          "line": 2
+        }
+      ],
+      "path": [
+        "name"
+      ]
+    }
+  ]
+}

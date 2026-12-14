@@ -5,6 +5,7 @@ import {
   isListType,
   isNonNullType
 } from "graphql";
+import type { InputExpr } from "./ir/plan.js";
 
 /**
  * A custom scalar literal from the document that parses to an object.
@@ -15,9 +16,8 @@ import {
  * change it for the following executions.
  *
  * The literal is parsed twice when compiling, and `value` and `again` are the
- * results. `compileInputValue` emits a copy of `value` when `compileCopy` can
- * make one, and otherwise a call to `parse`, which parses the literal again and
- * returns undefined if it is invalid.
+ * results. `planInputValue` describes a copy of `value` when `planCopy`
+ * can make one. Otherwise it references a fresh parse at execution time.
  */
 export class ScalarLiteral {
   constructor(
@@ -34,28 +34,28 @@ export function isMutable(value: unknown): boolean {
   );
 }
 
-type Bind = (value: unknown) => string;
+type Bind<Ref> = (value: unknown) => Ref;
 
 /**
- * Emits a coerced input value as a JS expression. Lists and input objects are
- * emitted inline, so every execution gets fresh containers that variables can
+ * Plans a coerced input expression. Lists and input objects are inlined,
+ * so every execution gets fresh containers that variables can
  * be written into. Scalar and enum values are internal values that need not be
  * serializable (bigint, Date, class instances...), so non-primitive ones are
- * stored outside the source with `bind`, which returns the expression to read
- * them back. A `ScalarLiteral` is copied with `compileCopy` if it can be, and
- * otherwise emitted by `parseLiteral`.
+ * stored outside the source with `bind`, which returns a dependency reference.
+ * A `ScalarLiteral` is copied with `planCopy` if it can be. Otherwise,
+ * `parseLiteral` supplies a reference to the value parsed at execution time.
  */
-export function compileInputValue(
+export function planInputValue<Ref>(
   val: any,
   type: GraphQLInputType,
-  bind: Bind,
-  parseLiteral?: (literal: ScalarLiteral) => string
-): string {
-  return compileInput(val, val, type, bind, (value) => {
+  bind: Bind<Ref>,
+  parseLiteral?: (literal: ScalarLiteral) => Ref
+): InputExpr<Ref> {
+  return planInput<Ref>(val, val, type, bind, (value) => {
     if (!(value instanceof ScalarLiteral)) {
-      return compileShared(value, bind);
+      return planShared(value, bind);
     }
-    const copy = compileCopy(value.value, value.again, bind);
+    const copy = planCopy(value.value, value.again, bind);
     if (copy !== undefined) {
       return copy;
     }
@@ -63,88 +63,85 @@ export function compileInputValue(
     if (!parseLiteral) {
       throw new Error("Unexpected custom scalar literal.");
     }
-    return parseLiteral(value);
+    return { kind: "bound", ref: parseLiteral(value) };
   });
 }
 
 /**
- * Like `compileInputValue`, for a value coerced from a literal: `value` and
+ * Like `planInputValue`, for a value coerced from a literal: `value` and
  * `again` are the results of coercing it twice. Returns undefined if a scalar
- * value cannot be copied with `compileCopy`, in which case the literal has to
+ * value cannot be copied with `planCopy`, in which case the literal has to
  * be coerced again for every execution.
  */
-export function compileInputCopy(
+export function planInputCopy<Ref>(
   value: unknown,
   again: unknown,
   type: GraphQLInputType,
-  bind: Bind
-): string | undefined {
+  bind: Bind<Ref>
+): InputExpr<Ref> | undefined {
   let copied = true;
-  const source = compileInput(value, again, type, bind, (leaf, leafAgain) => {
-    const copy = compileCopy(leaf, leafAgain, bind);
+  const expr = planInput<Ref>(value, again, type, bind, (leaf, leafAgain) => {
+    const copy = planCopy(leaf, leafAgain, bind);
     if (copy === undefined) {
       copied = false;
-      return "";
+      return { kind: "undefined" };
     }
     return copy;
   });
-  return copied ? source : undefined;
+  return copied ? expr : undefined;
 }
 
-function compileInput(
+function planInput<Ref>(
   val: any,
   again: any,
   type: GraphQLInputType,
-  bind: Bind,
-  compileLeaf: (value: unknown, again: unknown) => string
-): string {
+  bind: Bind<Ref>,
+  planLeaf: (value: unknown, again: unknown) => InputExpr<Ref>
+): InputExpr<Ref> {
   if (val == null) {
-    return String(val);
+    return val === null ? { kind: "null" } : { kind: "undefined" };
   }
   if (isNonNullType(type)) {
-    return compileInput(val, again, type.ofType, bind, compileLeaf);
+    return planInput(val, again, type.ofType, bind, planLeaf);
   }
   if (isLeafType(type)) {
-    return compileLeaf(val, again);
+    return planLeaf(val, again);
   }
   if (isListType(type)) {
     if (Object.getPrototypeOf(val) !== Array.prototype) {
       // a programmatic default that is not a plain array, e.g. an array
       // subclass, is passed as is, like GraphQL.js does
-      return bind(val);
+      return { kind: "bound", ref: bind(val) };
     }
-    return `[${val
-      .map((item: unknown, i: number) =>
-        compileInput(item, again?.[i], type.ofType, bind, compileLeaf)
-      )
-      .join(",")}]`;
+    const items = Array.from<InputExpr<Ref>, InputExpr<Ref> | null>(
+      val.map((item: unknown, i: number) =>
+        planInput(item, again?.[i], type.ofType, bind, planLeaf)
+      ),
+      (item) => item ?? null
+    );
+    // Match upstream array literals, where the last hole was a trailing comma.
+    if (items.at(-1) === null) {
+      items.pop();
+    }
+    return { kind: "list", items };
   }
   if (isInputObjectType(type)) {
     const proto = Object.getPrototypeOf(val);
     if (proto !== Object.prototype && proto !== null) {
       // a programmatic default that is a class instance is passed as is,
       // like GraphQL.js does
-      return bind(val);
+      return { kind: "bound", ref: bind(val) };
     }
     const fields = type.getFields();
-    const props = [];
+    const entries: { key: string; value: InputExpr<Ref> }[] = [];
     for (const key of Object.keys(val)) {
       // unknown keys of a programmatic default are passed as is
       const value = fields[key]
-        ? compileInput(
-            val[key],
-            again?.[key],
-            fields[key].type,
-            bind,
-            compileLeaf
-          )
-        : bind(val[key]);
-      // A computed key, unlike a plain "__proto__": key, defines an own property.
-      const prop =
-        key === "__proto__" ? `[${JSON.stringify(key)}]` : JSON.stringify(key);
-      props.push(`${prop}:${value}`);
+        ? planInput(val[key], again?.[key], fields[key].type, bind, planLeaf)
+        : { kind: "bound" as const, ref: bind(val[key]) };
+      entries.push({ key, value });
     }
-    return `{${props.join(",")}}`;
+    return { kind: "object", nullProto: false, entries };
   }
   /* istanbul ignore next */
   throw new Error(`Unexpected input type: "${type}".`);
@@ -154,21 +151,20 @@ function compileInput(
  * Emits a value that every execution shares: primitives are inlined and other
  * values are bound.
  */
-function compileShared(value: unknown, bind: Bind): string {
+function planShared<Ref>(value: unknown, bind: Bind<Ref>): InputExpr<Ref> {
   switch (typeof value) {
     case "number":
-      if (Object.is(value, -0)) {
-        return "-0";
-      }
-      // JSON.stringify would turn NaN/Infinity into null
-      return Number.isFinite(value) ? JSON.stringify(value) : String(value);
+      return { kind: "number", value };
     case "string":
+      return { kind: "string", value };
     case "boolean":
-      return JSON.stringify(value);
+      return { kind: "bool", value };
     case "undefined":
-      return "undefined";
+      return { kind: "undefined" };
     default:
-      return value === null ? "null" : bind(value);
+      return value === null
+        ? { kind: "null" }
+        : { kind: "bound", ref: bind(value) };
   }
 }
 
@@ -183,12 +179,16 @@ function compileShared(value: unknown, bind: Bind): string {
  * for any other object, such as a class instance, and when `a` and `b`
  * differ.
  */
-function compileCopy(a: unknown, b: unknown, bind: Bind): string | undefined {
+function planCopy<Ref>(
+  a: unknown,
+  b: unknown,
+  bind: Bind<Ref>
+): InputExpr<Ref> | undefined {
   const copied = new Set<object>();
 
-  function copy(a: unknown, b: unknown): string | undefined {
+  function copy(a: unknown, b: unknown): InputExpr<Ref> | undefined {
     if (Object.is(a, b)) {
-      return compileShared(a, bind);
+      return planShared(a, bind);
     }
     if (
       typeof a !== "object" ||
@@ -216,7 +216,7 @@ function compileCopy(a: unknown, b: unknown, bind: Bind): string | undefined {
     if (proto === Date.prototype) {
       const time = (a as Date).getTime();
       return keys.length === 0 && Object.is(time, (b as Date).getTime())
-        ? `new Date(${time})`
+        ? { kind: "date", time }
         : undefined;
     }
     if (proto === Array.prototype) {
@@ -233,10 +233,10 @@ function compileCopy(a: unknown, b: unknown, bind: Bind): string | undefined {
         }
         items.push(item);
       }
-      return `[${items.join(",")}]`;
+      return { kind: "list", items };
     }
     if (proto === Object.prototype || proto === null) {
-      const props = proto === null ? ["__proto__:null"] : [];
+      const entries = [];
       for (const key of keys) {
         if (typeof key !== "string") {
           return undefined;
@@ -245,17 +245,18 @@ function compileCopy(a: unknown, b: unknown, bind: Bind): string | undefined {
         if (value === undefined) {
           return undefined;
         }
-        // a quoted "__proto__" key would set the prototype
-        const name =
-          key === "__proto__" ? '["__proto__"]' : JSON.stringify(key);
-        props.push(`${name}:${value}`);
+        entries.push({ key, value });
       }
-      return `{${props.join(",")}}`;
+      return { kind: "object", nullProto: proto === null, entries };
     }
     return undefined;
   }
 
-  function copyProperty(a: object, b: object, key: string): string | undefined {
+  function copyProperty(
+    a: object,
+    b: object,
+    key: string
+  ): InputExpr<Ref> | undefined {
     const da = Object.getOwnPropertyDescriptor(a, key);
     const db = Object.getOwnPropertyDescriptor(b, key);
     if (!isPlainData(da) || !isPlainData(db)) {

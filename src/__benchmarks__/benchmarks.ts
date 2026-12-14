@@ -25,6 +25,14 @@ import {
   query as nestedArrayQuery,
   schema as nestedArraySchema
 } from "./schema-nested-array";
+import {
+  query as productCardQuery,
+  schema as productCardSchema
+} from "./schema-product-card";
+import {
+  query as sharedAbstractFramesQuery,
+  schema as sharedAbstractFramesSchema
+} from "./schema-shared-abstract-frames";
 
 interface BenchmarkMaterial {
   query: DocumentNode;
@@ -51,6 +59,14 @@ const benchmarks: { [key: string]: BenchmarkMaterial } = {
     schema: nestedArraySchema(),
     query: nestedArrayQuery,
     variables: { id: "2", width: 300, height: 500 }
+  },
+  productCard: {
+    schema: productCardSchema(),
+    query: productCardQuery
+  },
+  sharedAbstractFrames: {
+    schema: sharedAbstractFramesSchema(),
+    query: sharedAbstractFramesQuery
   },
   ...Object.fromEntries(
     Object.entries(argumentLiteralQueries).map(([name, material]) => [

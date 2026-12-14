@@ -1,0 +1,87 @@
+---
+source: crates/codegen/src/tests.rs
+expression: source.trim_end()
+---
+(()=> {
+  const hasOwn=Object.prototype.hasOwnProperty;
+  const path0={prev:void 0,key:"texts"};
+  const loc0=[{line:2,column:3}];
+  const path1={prev:void 0,key:"custom"};
+  const loc1=[{line:2,column:3}];
+  function list0(value,path,errors,loc,variableInput) {
+    const items=(Array.isArray(value)?value:rt.iterableToArray(value));
+    const many=(items!==void 0);
+    const src=(many?items:[value]);
+    const out=[];
+    for(let i=0;(i<src.length);(i++)) {
+      const item=src[i];
+      const itemPath=(many?{prev:path,key:i}:path);
+      const itemHasValue=(many?(item!==void 0):((variableInput!==void 0)?hasOwn.call(variableInput,path.key):true));
+      if((item==null)) {
+        if(itemHasValue) {
+          (out[i]=null);
+        }
+      } else {
+        if(((typeof item)==="string")) {
+          (out[i]=item);
+        } else {
+          rt.invalidString(errors,loc,itemPath,item);
+        }
+      }
+    }
+    return out;
+  }
+  return function getVariables(input) {
+    try {
+      const errors=[];
+      const coerced={};
+      let variable0=input["texts"];
+      const inputProto=Object.getPrototypeOf(input);
+      const inherits=((inputProto!==Object.prototype)&&(inputProto!==null));
+      if(((variable0!==void 0)&&inherits&&(!hasOwn.call(input,"texts")))) {
+        (variable0=void 0);
+      }
+      if((variable0==null)) {
+        if(hasOwn.call(input,"texts")) {
+          (coerced["texts"]=null);
+        } else {
+          (coerced["texts"]=["x\ud800🌍",,deps[0]]);
+        }
+      } else {
+        (coerced["texts"]=list0(variable0,path0,errors,loc0,input));
+      }
+      let variable1=input["custom"];
+      if(((variable1!==void 0)&&inherits&&(!hasOwn.call(input,"custom")))) {
+        (variable1=void 0);
+      }
+      if((variable1==null)) {
+        if(hasOwn.call(input,"custom")) {
+          rt.required(errors,loc1,path1,"Custom!",true);
+        } else {
+          const defaultValue=deps[2]();
+          if((defaultValue===void 0)) {
+            rt.invalidDefault(errors,loc1,path1," has invalid default value true.");
+          } else {
+            (coerced["custom"]=defaultValue);
+          }
+        }
+      } else {
+        try {
+          const parsed=deps[1](variable1);
+          if(((parsed===void 0)||(parsed!==parsed))) {
+            rt.invalid(errors,loc1,path1,variable1,"Expected type Custom.");
+          }
+          (coerced["custom"]=parsed);
+        } catch(error) {
+          rt.invalid(errors,loc1,path1,variable1,"Expected type Custom.",error);
+        }
+      }
+      if(errors.length) {
+        return {errors,coerced:void 0};
+      }
+      return {errors:void 0,coerced};
+    } catch(error) {
+      return rt.caught(error);
+    }
+  };
+})();

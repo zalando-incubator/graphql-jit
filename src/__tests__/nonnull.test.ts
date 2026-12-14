@@ -8,7 +8,8 @@ import {
   GraphQLObjectType,
   GraphQLSchema,
   GraphQLString,
-  parse
+  parse,
+  versionInfo
 } from "graphql";
 import { compileQuery } from "../index";
 
@@ -794,8 +795,10 @@ describe("Execute: handles non-nullable types", () => {
         errors: [
           {
             message:
-              'Argument "cannotBeNull" of required type "String!" was provided the variable ' +
-              '"$testVar" which was not provided a runtime value.',
+              versionInfo.major >= 17
+                ? 'Argument "Query.withNonNullArg(cannotBeNull:)" has invalid value: Expected variable "$testVar" provided to type "String!" to provide a runtime value.'
+                : 'Argument "cannotBeNull" of required type "String!" was provided the variable ' +
+                  '"$testVar" which was not provided a runtime value.',
             locations: [{ line: 3, column: 42 }],
             path: ["withNonNullArg"]
           }
@@ -823,7 +826,9 @@ describe("Execute: handles non-nullable types", () => {
         errors: [
           {
             message:
-              'Argument "cannotBeNull" of non-null type "String!" must not be null.',
+              versionInfo.major >= 17
+                ? 'Argument "Query.withNonNullArg(cannotBeNull:)" has invalid value: Expected variable "$testVar" provided to non-null type "String!" not to be null.'
+                : 'Argument "cannotBeNull" of non-null type "String!" must not be null.',
             locations: [{ line: 3, column: 43 }],
             path: ["withNonNullArg"]
           }

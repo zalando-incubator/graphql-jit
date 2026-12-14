@@ -3,6 +3,8 @@
  */
 
 import {
+  buildSchema,
+  execute,
   GraphQLBoolean,
   GraphQLID,
   GraphQLInterfaceType,
@@ -13,9 +15,250 @@ import {
   GraphQLSchema,
   GraphQLString,
   GraphQLUnionType,
-  parse
+  parse,
+  responsePathAsArray
 } from "graphql";
 import { compileQuery, isCompiledQuery } from "../index";
+import {
+  fieldExpansionEnricher,
+  type ResolveInfoEnricherInput
+} from "../resolve-info";
+
+describe.each(["interface", "union"])("owning field info for a %s", (kind) => {
+  const custom = ({
+    parentType,
+    fieldName,
+    returnType
+  }: ResolveInfoEnricherInput) => ({
+    coordinate: `${parentType.name}.${fieldName}: ${returnType}`
+  });
+
+  test.each([
+    ["plain", undefined],
+    ["field expansion", fieldExpansionEnricher],
+    ["custom enrichment", custom]
+  ] as const)("matches GraphQL.js with %s info", async (_mode, enricher) => {
+    const schema = buildSchema(`
+      ${
+        kind === "interface"
+          ? "interface Animal { name: String }"
+          : "union Animal = Cat | Dog"
+      }
+      type Cat ${
+        kind === "interface" ? "implements Animal" : ""
+      } { name: String, child: Animal }
+      type Dog ${
+        kind === "interface" ? "implements Animal" : ""
+      } { name: String }
+      type Box { pet: Animal!, pets: [Animal!]!, cat: Cat! }
+      type Query { pet: Animal!, first: Box!, second: Box! }
+    `);
+    const animal = schema.getType("Animal") as
+      | GraphQLInterfaceType
+      | GraphQLUnionType;
+    const document = parse(`
+      query ($show: Boolean!) {
+        alias: pet { __typename ... on Cat { name @include(if: $show) } }
+        first { ...BoxFields }
+        second { ...BoxFields }
+      }
+      fragment BoxFields on Box {
+        inside: pet { __typename ... on Cat { childAlias: child { __typename } } }
+        pack: pets { __typename }
+        concrete: cat { name }
+      }
+    `);
+    const parent = { name: "parent", child: { name: "child" } };
+    const box = {
+      pet: parent,
+      pets: [{ name: "one" }, Promise.resolve({ name: "two" })],
+      cat: parent
+    };
+    const rootValue = { pet: parent, first: box, second: box };
+    const variableValues = { show: true };
+    const contextValue = {};
+    let jit = false;
+    const calls: Record<string, unknown>[] = [];
+    const fields = new Map<string, GraphQLResolveInfo>();
+    function observe(hook: string, ctx: unknown, info?: GraphQLResolveInfo) {
+      if (!info) {
+        calls.push({ hook });
+        return;
+      }
+      const path = responsePathAsArray(info.path);
+      const key = JSON.stringify(path);
+      // GraphQL.js 17 exposes the coerced map inside VariableValues.
+      const values = info.variableValues;
+      calls.push({
+        hook,
+        context: ctx === contextValue,
+        path,
+        fieldName: info.fieldName,
+        returnType: info.returnType,
+        parentType: info.parentType,
+        fieldNodes: info.fieldNodes,
+        variableValues: values.coerced ?? values
+      });
+      if (hook === "field") fields.set(key, info);
+      if (jit && enricher) {
+        const fieldInfo = fields.get(key);
+        if (enricher === custom) {
+          const coordinate = Reflect.get(info, "coordinate");
+          expect(coordinate).toBe(
+            `${info.parentType.name}.${info.fieldName}: ${info.returnType}`
+          );
+          if (fieldInfo)
+            expect(coordinate).toBe(Reflect.get(fieldInfo, "coordinate"));
+        } else {
+          const expansion = Reflect.get(info, "fieldExpansion");
+          expect(Object.keys(expansion)).toContain("Cat");
+          if (fieldInfo)
+            expect(expansion).toEqual(Reflect.get(fieldInfo, "fieldExpansion"));
+        }
+      }
+    }
+    const query = schema.getType("Query") as GraphQLObjectType;
+    query.getFields().pet.resolve = (root, _, ctx, info) => {
+      observe("field", ctx, info);
+      return root.pet;
+    };
+    animal.resolveType = (value, ctx, info, abstractType) => {
+      observe(`resolveType(${value.name}, ${abstractType?.name})`, ctx, info);
+      return info.fieldName === "Animal" ? "Dog" : "Cat";
+    };
+    (schema.getType("Cat") as GraphQLObjectType).isTypeOf = (
+      value,
+      ctx,
+      info
+    ) => {
+      observe(`isTypeOf(${value.name})`, ctx, info);
+      return true;
+    };
+
+    const expected = await execute({
+      schema,
+      document,
+      rootValue,
+      contextValue,
+      variableValues
+    });
+    expect(expected.errors).toBeUndefined();
+    const expectedCalls = calls.splice(0);
+    jit = true;
+    fields.clear();
+    const compiled = compileQuery(schema, document, undefined, {
+      resolverInfoEnricher: enricher,
+      debug: { enabled: true }
+    });
+    if (!isCompiledQuery(compiled)) throw compiled;
+    const source = Reflect.get(
+      compiled,
+      "__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_compilation"
+    ) as string;
+    expect(source.match(/function p\d+\(/g)).toHaveLength(4);
+    expect(
+      await compiled.query(rootValue, contextValue, variableValues)
+    ).toEqual(expected);
+    expect(calls).toHaveLength(expectedCalls.length);
+    expect(calls).toEqual(expect.arrayContaining(expectedCalls));
+  });
+});
+
+describe.each(["interface", "union"])("isTypeOf on an abstract %s", (kind) => {
+  function schemaForItem() {
+    const schema = buildSchema(`
+      ${
+        kind === "interface"
+          ? "interface Item { name: String }"
+          : "union Item = Concrete"
+      }
+      type Concrete ${kind === "interface" ? "implements Item" : ""} {
+        name: String
+        child: Item
+      }
+      type Query { nullable: Item, required: Item!, list: [Item!] }
+    `);
+    (
+      schema.getType("Item") as GraphQLInterfaceType | GraphQLUnionType
+    ).resolveType = () => "Concrete";
+    (schema.getType("Concrete") as GraphQLObjectType).isTypeOf = (value) =>
+      value.name === "accepted";
+    return schema;
+  }
+
+  test.each([
+    ["inline", "__typename"],
+    ["procedure", "__typename ... on Concrete { child { __typename } }"]
+  ])("bubbles failures through the %s path", async (_path, selection) => {
+    const schema = schemaForItem();
+    const rootValue = {
+      nullable: { name: "rejected" },
+      required: { name: "rejected" },
+      list: [{ name: "accepted" }, { name: "rejected" }]
+    };
+    for (const field of ["nullable", "required", "list"]) {
+      const document = parse(`{ alias: ${field} { ${selection} } }`);
+      const compiled = compileQuery(schema, document, undefined, {
+        debug: { enabled: true }
+      });
+      if (!isCompiledQuery(compiled)) throw compiled;
+      const source = Reflect.get(
+        compiled,
+        "__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_compilation"
+      );
+      expect(/function p\d+\(/.test(source)).toBe(_path === "procedure");
+      const expected = await execute({ schema, document, rootValue });
+      const result = await compiled.query(rootValue, undefined, {});
+      expect(JSON.parse(JSON.stringify(result))).toEqual(
+        JSON.parse(JSON.stringify(expected))
+      );
+    }
+  });
+});
+
+test.each([false, true])(
+  "shares procedures across repeated fragment nodes (isTypeOf: %s)",
+  (hasHook) => {
+    const schema = buildSchema(`
+    interface Container { item: Item }
+    type Optional implements Container { item: Item }
+    type Required implements Container { item: Item! }
+    union Item = Concrete
+    type Concrete { child: Item }
+    type Query { first: Optional, second: Optional, third: Required }
+  `);
+    (schema.getType("Item") as GraphQLUnionType).resolveType = () => "Concrete";
+    if (hasHook)
+      (schema.getType("Concrete") as GraphQLObjectType).isTypeOf = () => true;
+    const compiled = compileQuery(
+      schema,
+      parse(`
+    { first { ...Shared } second { ...Shared } third { ...Shared } }
+    fragment Shared on Container { item { __typename ... on Concrete { child { __typename } } } }
+  `),
+      undefined,
+      { debug: { enabled: true } }
+    );
+    if (!isCompiledQuery(compiled)) throw compiled;
+    const source = Reflect.get(
+      compiled,
+      "__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_compilation"
+    ) as string;
+    // One nested procedure, plus one or two for the shared item selection.
+    expect(source.match(/function p\d+\(/g)).toHaveLength(hasHook ? 3 : 2);
+    const container = { item: { child: {} } };
+    const item = { __typename: "Concrete", child: { __typename: "Concrete" } };
+    expect(
+      compiled.query(
+        { first: container, second: container, third: container },
+        undefined,
+        {}
+      )
+    ).toEqual({
+      data: { first: { item }, second: { item }, third: { item } }
+    });
+  }
+);
 
 function graphql(schema: GraphQLSchema, query: string) {
   const document = parse(query);
@@ -687,11 +930,7 @@ describe("Execute: Handles execution of abstract types", () => {
   });
 });
 
-describe("Abstract type trivial case deduplication", () => {
-  // Builds a union of N types each only exposing __typename (no resolvers).
-  // The compiler groups all trivial cases into a shared block using finalType.
-  // Every member must still return its own correct __typename, not a shared
-  // constant from the first compiled case.
+describe("Abstract type dispatch", () => {
   test("each trivial union member returns its own __typename", async () => {
     const typeNames = ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"];
     const memberTypes = typeNames.map(

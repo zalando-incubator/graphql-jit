@@ -1,0 +1,105 @@
+---
+source: crates/codegen/src/tests.rs
+expression: source.trim_end()
+---
+(()=> {
+  const hasOwn=Object.prototype.hasOwnProperty;
+  const path0={prev:void 0,key:"node"};
+  const loc0=[{line:2,column:3}];
+  const known0={__proto__:null,["label"]:true,["branches"]:true};
+  function object0(value,path,errors,loc) {
+    if((((typeof value)!=="object")||Array.isArray(value))) {
+      rt.invalid(errors,loc,path,value,"Expected type Node to be an object.");
+      return null;
+    }
+    const out={};
+    const field0=value["label"];
+    if((field0==null)) {
+      rt.requiredNested(errors,loc,{prev:path,key:"label"},value,"String!",(field0!==void 0));
+    } else {
+      if(((typeof field0)==="string")) {
+        (out["label"]=field0);
+      } else {
+        rt.invalidString(errors,loc,{prev:path,key:"label"},field0);
+      }
+    }
+    const field1=value["branches"];
+    if((field1==null)) {
+      if((field1!==void 0)) {
+        (out["branches"]=null);
+      }
+    } else {
+      (out["branches"]=list0(field1,{prev:path,key:"branches"},errors,loc));
+    }
+    const unknown=rt.unknownKey(value,known0,hasOwn);
+    if((unknown!==void 0)) {
+      rt.undefinedField(errors,loc,path,value,unknown,"Node");
+    }
+    return out;
+  }
+  const known1={__proto__:null,["node"]:true};
+  function object1(value,path,errors,loc) {
+    if((((typeof value)!=="object")||Array.isArray(value))) {
+      rt.invalid(errors,loc,path,value,"Expected type Branch to be an object.");
+      return null;
+    }
+    const out={};
+    const field0=value["node"];
+    if((field0==null)) {
+      if((field0!==void 0)) {
+        (out["node"]=null);
+      }
+    } else {
+      (out["node"]=object0(field0,{prev:path,key:"node"},errors,loc));
+    }
+    const unknown=rt.unknownKey(value,known1,hasOwn);
+    if((unknown!==void 0)) {
+      rt.undefinedField(errors,loc,path,value,unknown,"Branch");
+    }
+    return out;
+  }
+  function list0(value,path,errors,loc,variableInput) {
+    const items=(Array.isArray(value)?value:rt.iterableToArray(value));
+    const many=(items!==void 0);
+    const src=(many?items:[value]);
+    const out=[];
+    for(let i=0;(i<src.length);(i++)) {
+      const item=src[i];
+      const itemPath=(many?{prev:path,key:i}:path);
+      const itemHasValue=(many?(item!==void 0):((variableInput!==void 0)?hasOwn.call(variableInput,path.key):true));
+      if((item==null)) {
+        if(itemHasValue) {
+          (out[i]=null);
+        }
+      } else {
+        (out[i]=object1(item,itemPath,errors,loc));
+      }
+    }
+    return out;
+  }
+  return function getVariables(input) {
+    try {
+      const errors=[];
+      const coerced={};
+      let variable0=input["node"];
+      const inputProto=Object.getPrototypeOf(input);
+      const inherits=((inputProto!==Object.prototype)&&(inputProto!==null));
+      if(((variable0!==void 0)&&inherits&&(!hasOwn.call(input,"node")))) {
+        (variable0=void 0);
+      }
+      if((variable0==null)) {
+        if(hasOwn.call(input,"node")) {
+          (coerced["node"]=null);
+        }
+      } else {
+        (coerced["node"]=object0(variable0,path0,errors,loc0));
+      }
+      if(errors.length) {
+        return {errors,coerced:void 0};
+      }
+      return {errors:void 0,coerced};
+    } catch(error) {
+      return rt.caught(error);
+    }
+  };
+})();
