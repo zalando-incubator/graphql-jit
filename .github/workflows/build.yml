@@ -2,9 +2,9 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [0.10.x]
   pull_request:
-    branches: [main]
+    branches: [0.10.x]
 
 permissions:
   contents: read

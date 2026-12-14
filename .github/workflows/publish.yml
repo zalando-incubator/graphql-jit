@@ -2,15 +2,10 @@ name: Publish
 on:
   push:
     branches:
-      - main
+      - 0.10.x
   release:
     types:
       - created
-  # To enable PR publishes
-  # Uncomment the following lines and also the lines in the publish job below
-  # pull_request:
-  #   branches:
-  #     - main
 
 jobs:
   publish:
@@ -29,7 +24,7 @@ jobs:
       - run: yarn install --immutable
 
       - name: Publish Canary
-        if: github.event_name == 'push' && github.ref_name == 'main'
+        if: github.event_name == 'push' && github.ref_name == '0.10.x'
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
           BASE_VERSION=$(node -p "require('./package.json').version")
@@ -45,13 +40,3 @@ jobs:
           npm pkg set version="$RELEASE_VERSION"
           npm publish --tag latest
 
-      # To enable PR publishes, uncomment the following lines and also the lines in the on: section above
-      # - name: Publish PR Canary
-      #   if: github.event_name == 'pull_request'
-      #   run: |
-      #     SHORT_SHA=$(git rev-parse --short HEAD)
-      #     PR_NUMBER="${{ github.event.pull_request.number }}"
-      #     BASE_VERSION=$(node -p "require('./package.json').version")
-      #     CANARY_VERSION="${BASE_VERSION}-canary.pr${PR_NUMBER}.${SHORT_SHA}"
-      #     npm pkg set version="$CANARY_VERSION"
-      #     npm publish --tag "pr-${PR_NUMBER}"
