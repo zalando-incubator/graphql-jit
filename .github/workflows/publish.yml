@@ -28,14 +28,14 @@ jobs:
           package-manager-cache: false
       - run: yarn install --immutable
 
-      - name: Publish Canary
+      - name: Publish Next Canary
         if: github.event_name == 'push' && github.ref_name == 'main'
         run: |
           SHORT_SHA=$(git rev-parse --short HEAD)
           BASE_VERSION=$(node -p "require('./package.json').version")
           CANARY_VERSION="${BASE_VERSION}-canary.${SHORT_SHA}"
           npm pkg set version="$CANARY_VERSION"
-          npm publish --tag canary
+          npm publish --tag next-canary
 
       - name: Publish Release
         if: github.event_name == 'release' && github.event.action == 'created'
@@ -43,7 +43,7 @@ jobs:
           RELEASE_VERSION="${{ github.event.release.tag_name }}"
           RELEASE_VERSION="${RELEASE_VERSION#v}"
           npm pkg set version="$RELEASE_VERSION"
-          npm publish --tag latest
+          npm publish --tag next
 
       # To enable PR publishes, uncomment the following lines and also the lines in the on: section above
       # - name: Publish PR Canary
