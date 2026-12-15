@@ -639,18 +639,6 @@ export function addPath(
   return { prev: responsePath, key, type };
 }
 
-export function flattenPath(
-  path: ObjectPath
-): Array<{ key: string; type: ResponsePathType }> {
-  const flattened = [];
-  let curr: ObjectPath | undefined = path;
-  while (curr) {
-    flattened.push({ key: curr.key, type: curr.type });
-    curr = curr.prev;
-  }
-  return flattened;
-}
-
 function isInvalid(value: any): boolean {
   // eslint-disable-next-line no-self-compare
   return value === undefined || value !== value;

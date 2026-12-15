@@ -150,7 +150,7 @@ function cond(w: Writer, root: Cond | undefined) {
 function input<Ref>(
   w: Writer,
   root: InputExpr<Ref>,
-  binding: (w: Writer, ref: Ref, call: boolean) => void
+  binding: (w: Writer, ref: Ref) => void
 ) {
   const pending: (
     | InputExpr<Ref>
@@ -199,15 +199,14 @@ function input<Ref>(
           pending.push(expr.entries[i]);
         break;
       case "bound":
-      case "boundCall":
-        binding(w, expr.ref, expr.kind === "boundCall");
+        binding(w, expr.ref);
         break;
     }
   }
 }
 
-function argumentBinding(w: Writer, ref: ArgRef, call: boolean) {
-  w.byte(10 + +(ref.kind === "parsed") + (call ? 2 : 0));
+function argumentBinding(w: Writer, ref: ArgRef) {
+  w.byte(10 + +(ref.kind === "parsed"));
   w.uint(ref.index);
 }
 
@@ -327,8 +326,8 @@ export function encodeOperation(plan: OperationPlan): Uint8Array<ArrayBuffer> {
 
 const scalarTags = { ID: 1, String: 2, Boolean: 3, Int: 4, Float: 5 } as const;
 
-function defaultBinding(w: Writer, ref: number, call: boolean) {
-  w.byte(call ? 12 : 10);
+function defaultBinding(w: Writer, ref: number) {
+  w.byte(10);
   w.uint(ref);
 }
 

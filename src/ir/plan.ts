@@ -169,5 +169,4 @@ export type InputExpr<Ref> =
       nullProto: boolean;
       entries: { key: string; value: InputExpr<Ref> }[];
     }
-  | { kind: "bound"; ref: Ref }
-  | { kind: "boundCall"; ref: Ref };
+  | { kind: "bound"; ref: Ref };

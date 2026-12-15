@@ -178,14 +178,7 @@ fn input_atom<'a>(
         Input::Number(value) => js.number(*value),
         Input::Date(value) => js.construct(Name::fixed("Date"), vec![js.number(*value)]),
         Input::String(text) => js.str(*text),
-        Input::Bound {
-            index,
-            parsed,
-            call,
-        } => {
-            let binding = bind(*index, *parsed);
-            if *call { js.call(binding, []) } else { binding }
-        }
+        Input::Bound { index, parsed } => bind(*index, *parsed),
         Input::List(_) | Input::Object { .. } => return None,
     })
 }

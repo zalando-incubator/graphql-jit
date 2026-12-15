@@ -202,5 +202,13 @@ test("only checks an own key for a singleton list when normalizing list inputs",
         ]
       });
     }
+    // A field that fails to coerce is reported once, without a OneOf error.
+    const invalid = coerce({ input: { name: { not: "a string" } } });
+    expect(invalid).toMatchObject({
+      errors: [
+        { message: expect.stringContaining('at "input.name"; Expected type') }
+      ]
+    });
+    expect((invalid as { errors: unknown[] }).errors).toHaveLength(1);
   }
 );

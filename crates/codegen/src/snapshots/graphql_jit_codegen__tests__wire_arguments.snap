@@ -56,7 +56,6 @@ Plan {
                             Bound {
                                 index: 0,
                                 parsed: true,
-                                call: false,
                             },
                         ),
                     ],

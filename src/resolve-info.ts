@@ -512,6 +512,11 @@ function hasLeafMarker(value: unknown): value is LeafField {
   return value != null && Object.hasOwn(value, LeafFieldSymbol);
 }
 
+// lodash's merge guards these keys; the direct paths below never assign them.
+function isPrototypeKey(key: string): boolean {
+  return key === "__proto__" || key === "constructor" || key === "prototype";
+}
+
 /** Copy into a new branch without testing for overlapping destination keys. */
 function copyMergeBranch(
   source: ExpansionMap,
@@ -520,7 +525,7 @@ function copyMergeBranch(
   const copy: ExpansionMap = {};
   for (const key of Object.keys(source)) {
     const value = source[key];
-    if (key in copy || key === "__proto__") {
+    if (key in copy || isPrototypeKey(key)) {
       mergeLegacy(copy, { [key]: value }, leaves);
     } else if (hasLeafMarker(value)) {
       copy[key] = leaves === undefined ? value : copyLeaf(value, leaves);
@@ -542,7 +547,7 @@ function mergeMaps(
   for (const key of Object.keys(src)) {
     const incoming = src[key];
     const current = dest[key];
-    if (key === "__proto__" || (key in dest && !Object.hasOwn(dest, key))) {
+    if (isPrototypeKey(key) || (key in dest && !Object.hasOwn(dest, key))) {
       mergeLegacy(dest, { [key]: incoming }, leaves);
     } else if (hasLeafMarker(current)) {
       if (hasLeafMarker(incoming)) {

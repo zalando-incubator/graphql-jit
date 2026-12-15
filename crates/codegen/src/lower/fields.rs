@@ -128,14 +128,12 @@ impl<'a> Compiler<'a> {
                     return Ok(());
                 } else {
                     let read = self.js.key(state.access.source, field.name);
-                    let previous_jobs = walk.scopes.last().unwrap().jobs.len();
                     walk.pending.push(Task::FieldReady {
                         parent: state,
                         field,
                         read,
                         site,
                         scope: at.pos.scope(),
-                        previous_jobs,
                     });
                     return self.visit_value(walk, &field.value, at);
                 }

@@ -43,7 +43,6 @@ pub(super) enum Task<'a> {
         read: Expr,
         site: Expr,
         scope: Scope,
-        previous_jobs: usize,
     },
     ObjectFieldReady {
         parent: Fields<'a>,
@@ -162,18 +161,9 @@ impl<'a> Compiler<'a> {
                     read,
                     site,
                     scope,
-                    previous_jobs,
                 } => {
                     let expr = walk.expr.take().unwrap();
-                    let source = Name::numbered("f", field.id);
-                    let frame = walk.scopes.last_mut().unwrap();
-                    let read = if frame.jobs.len() > previous_jobs {
-                        // Resolver jobs run after the object literal is built.
-                        frame.sources.push(source);
-                        self.assign(self.js.name(source), read)
-                    } else {
-                        self.js.const_stmt(source, read)
-                    };
+                    let read = self.js.const_stmt(Name::numbered("f", field.id), read);
                     let guarded = self.inline_field(read, expr, site, scope);
                     parent.properties.push(self.property(field, guarded));
                     self.visit_fields(walk, parent)?;

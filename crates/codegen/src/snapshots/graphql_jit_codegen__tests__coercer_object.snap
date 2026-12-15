@@ -45,7 +45,7 @@ expression: source.trim_end()
     if((unknown!==void 0)) {
       rt.undefinedField(errors,loc,path,value,unknown,"Choice");
     }
-    if((!rt.validOneOf(value,out))) {
+    if((!rt.validOneOf(value))) {
       rt.invalid(errors,loc,path,value,"Within OneOf Input Object type \"Choice\", exactly one field must be specified, and the value for that field must be non-null.");
     }
     return out;

@@ -139,14 +139,11 @@ export const coercionRuntime = {
     }
     return undefined;
   },
-  // The sole non-null result must come from an explicit input key.
-  validOneOf(value: Record<string, unknown>, coerced: Record<string, unknown>) {
-    const keys = Object.keys(coerced);
-    return (
-      keys.length === 1 &&
-      coerced[keys[0]] != null &&
-      Object.prototype.propertyIsEnumerable.call(value, keys[0])
-    );
+  // Checks the input, not the coerced result, so a field that failed to
+  // coerce is reported once by its own error.
+  validOneOf(value: Record<string, unknown>) {
+    const keys = Object.keys(value).filter((key) => value[key] !== undefined);
+    return keys.length === 1 && value[keys[0]] !== null;
   },
   // Treat __proto__ as an input key without invoking the prototype setter.
   defineKey(result: object, key: string, value: unknown) {

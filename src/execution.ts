@@ -600,12 +600,13 @@ function createSubscriptionExecutor(
         return { errors: parsedVariables.errors };
       }
       const { coerced, getArguments } = parsedVariables;
-      if (!getResolveInfo) {
+      // Only fields without a subscriber, like __typename, have no planned info.
+      if (!getResolveInfo && subscriber) {
         throw new Error(
           `Missing subscription resolve info for "${fieldName}".`
         );
       }
-      const resolveInfo = getResolveInfo(rootValue, coerced, responsePath);
+      const resolveInfo = getResolveInfo?.(rootValue, coerced, responsePath);
       let eventStream: unknown;
       try {
         const args = getArguments(field, fieldNode);

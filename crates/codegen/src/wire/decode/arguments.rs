@@ -55,10 +55,9 @@ impl<'a> Reader<'a> {
                     entries: Vec::new(),
                 }
             }
-            10..=13 => Input::Bound {
+            10 | 11 => Input::Bound {
                 index: self.index()?,
-                parsed: (tag - 10) & 1 != 0,
-                call: tag >= 12,
+                parsed: tag == 11,
             },
             _ => return Err("unknown input value"),
         }))

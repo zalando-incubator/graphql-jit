@@ -170,7 +170,7 @@ impl<'a> Lowerer<'a> {
         ));
         if object.one_of {
             body.push(js.if_stmt(
-                js.not(self.runtime("validOneOf", vec![value, out])),
+                js.not(self.runtime("validOneOf", vec![value])),
                 vec![self.report("invalid", js.name(LOC), js.name(PATH), [
                     value, js.str(format!("Within OneOf Input Object type \"{}\", exactly one field must be specified, and the value for that field must be non-null.", object.name)),
                 ])],

@@ -158,6 +158,5 @@ pub enum Input<'a> {
     Bound {
         index: usize,
         parsed: bool,
-        call: bool,
     },
 }

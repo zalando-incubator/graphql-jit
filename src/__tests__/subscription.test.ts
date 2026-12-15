@@ -658,6 +658,22 @@ describe("Subscription Initialization Phase", () => {
     );
   });
 
+  it("treats a root __typename like a field without an iterator", async () => {
+    const schema = new GraphQLSchema({
+      query: DummyQueryType,
+      subscription: new GraphQLObjectType({
+        name: "Subscription",
+        fields: { foo: { type: GraphQLString } }
+      })
+    });
+
+    const document = parse("subscription { __typename }");
+
+    (await expectPromise(subscribe({ schema, document }))).toRejectWith(
+      "Subscription field must return Async Iterable. Received: undefined."
+    );
+  });
+
   it("resolves to an error for subscription resolver errors", async () => {
     async function subscribeWithFn(subscribeFn: () => any) {
       const schema = new GraphQLSchema({
