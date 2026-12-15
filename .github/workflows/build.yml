@@ -12,6 +12,8 @@ permissions:
 jobs:
   lint:
     runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
 
     steps:
       - uses: actions/checkout@v4
@@ -21,14 +23,27 @@ jobs:
           cache-key-prefix: lint
 
       - name: Install dependencies
-        run: yarn install
+        run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown --component rustfmt --component clippy
+          yarn install
+
+      - name: Rust format, lint, and tests
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+          yarn test:rust
 
       - name: Format and Lint check
-        run: yarn check-tsc && yarn lint && yarn build && yarn check-exports
+        run: yarn check-tsc && yarn lint && yarn build && yarn check-exports && yarn check-wasm-package
+
+      - name: Check WASM printer fixtures
+        run: yarn check-wasm-printers
 
   test:
     runs-on: ubuntu-latest
     needs: lint # Only run tests if linting passes
+    env:
+      RUSTUP_TOOLCHAIN: 1.100.1
 
     strategy:
       fail-fast: false
@@ -48,6 +63,7 @@ jobs:
 
       - name: Install dependencies
         run: |
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
           yarn config set enableImmutableInstalls false
           yarn install
 

@@ -1,0 +1,11 @@
+[package]
+name = "graphql-jit-wasm"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+graphql-jit-codegen = { path = "../codegen" }

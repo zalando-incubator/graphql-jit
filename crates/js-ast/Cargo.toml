@@ -1,0 +1,16 @@
+[package]
+name = "graphql-jit-js-ast"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+itoa = "1"
+zmij = "1"
+
+[dev-dependencies]
+oxc_allocator = "0.162.0"
+oxc_ast = "0.162.0"
+oxc_parser = "0.162.0"
+oxc_span = "0.162.0"
+proptest = { version = "1", default-features = false, features = ["std"] }

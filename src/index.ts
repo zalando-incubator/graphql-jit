@@ -6,6 +6,7 @@ export {
 } from "./execution.js";
 
 export type { CompilerDebugOptions } from "./debug.js";
+export { preloadWasm } from "./ir/wasm-backend.js";
 
 export {
   type GraphQLJitResolveInfo,

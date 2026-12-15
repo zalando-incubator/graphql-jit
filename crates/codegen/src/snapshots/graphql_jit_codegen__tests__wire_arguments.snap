@@ -1,0 +1,109 @@
+---
+source: crates/codegen/src/tests.rs
+expression: "dump(fixture!(\"arguments\")).unwrap()"
+---
+Plan {
+    operation: Query,
+    root: "Query",
+    nodes: [
+        Node {
+            name: "lookup",
+            location: Some(
+                Location {
+                    line: 2,
+                    column: 3,
+                },
+            ),
+        },
+    ],
+    conditions: [],
+    procedures: [],
+    fields: [
+        Field {
+            id: 0,
+            key: "lookup",
+            name: "lookup",
+            nodes: [
+                0,
+            ],
+            condition: Always,
+            args: Some(
+                Args {
+                    literals: 1,
+                    values: [
+                        (
+                            "filter",
+                            Object {
+                                null_proto: false,
+                                entries: [
+                                    (
+                                        "__proto__",
+                                        String(
+                                            "x\u{f0000}d800🌍",
+                                        ),
+                                    ),
+                                    (
+                                        "limit",
+                                        Number(
+                                            -0.0,
+                                        ),
+                                    ),
+                                ],
+                            },
+                        ),
+                        (
+                            "date",
+                            Bound {
+                                index: 0,
+                                parsed: true,
+                            },
+                        ),
+                    ],
+                    parsed: [
+                        Parsed {
+                            index: 0,
+                            arg: "date",
+                            ty: "Date",
+                            printed: "\"today\"",
+                            at: [
+                                Location {
+                                    line: 2,
+                                    column: 12,
+                                },
+                            ],
+                        },
+                    ],
+                    variables: [
+                        Variable {
+                            name: "max",
+                            path: [
+                                "filter",
+                                "limit",
+                            ],
+                            non_null: Some(
+                                Required {
+                                    null_message: "Argument \"Query.lookup(filter:)\" has invalid value at .limit: Expected variable \"$max\" provided to non-null type \"Int!\" not to be null.",
+                                    missing_message: None,
+                                    at: [
+                                        Location {
+                                            line: 2,
+                                            column: 43,
+                                        },
+                                    ],
+                                },
+                            ),
+                        },
+                    ],
+                },
+            ),
+            value: Value {
+                non_null: false,
+                kind: Leaf {
+                    name: "String",
+                    raw: false,
+                },
+            },
+        },
+    ],
+    escaped: true,
+}

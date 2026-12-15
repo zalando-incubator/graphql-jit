@@ -1387,8 +1387,7 @@ describe("dx", () => {
           scriptId: variablesParsed.scriptId
         })
       ]);
-      expect(queryScript.scriptSource).toContain("function query");
-      expect(queryScript.scriptSource).toContain("function query(__context)");
+      expect(queryScript.scriptSource).toContain("function query(c)");
       expect(variablesScript.scriptSource).toContain("function getVariables");
       expect(queryScript.scriptSource).toContain(
         `//# sourceURL=${querySourceName}`

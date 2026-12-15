@@ -1,0 +1,119 @@
+---
+source: crates/codegen/src/tests.rs
+expression: source.trim_end()
+---
+(()=> {
+  const hasOwn=Object.prototype.hasOwnProperty;
+  const path0={prev:void 0,key:"__proto__"};
+  const loc0=[{line:2,column:3}];
+  const unset0={};
+  const path1={prev:void 0,key:"boolean"};
+  const loc1=[{line:2,column:3}];
+  const path2={prev:void 0,key:"string"};
+  const loc2=[{line:2,column:3}];
+  const path3={prev:void 0,key:"float"};
+  const loc3=[{line:2,column:3}];
+  const path4={prev:void 0,key:"custom"};
+  const loc4=[{line:2,column:3}];
+  return function getVariables(input) {
+    try {
+      const errors=[];
+      const coerced={};
+      let variable0=input["__proto__"];
+      const inputProto=Object.getPrototypeOf(input);
+      const inherits=((inputProto!==Object.prototype)&&(inputProto!==null));
+      if(((variable0!==void 0)&&(!hasOwn.call(input,"__proto__")))) {
+        (variable0=void 0);
+      }
+      let protoValue0=unset0;
+      if((variable0==null)) {
+        if(hasOwn.call(input,"__proto__")) {
+          (protoValue0=null);
+        }
+      } else {
+        if(((typeof variable0)==="string")) {
+          (protoValue0=variable0);
+        } else {
+          if(Number.isInteger(variable0)) {
+            (protoValue0=variable0.toString());
+          } else {
+            rt.invalidID(errors,loc0,path0,variable0);
+          }
+        }
+      }
+      if((protoValue0!==unset0)) {
+        rt.defineKey(coerced,"__proto__",protoValue0);
+      }
+      let variable1=input["boolean"];
+      if(((variable1!==void 0)&&inherits&&(!hasOwn.call(input,"boolean")))) {
+        (variable1=void 0);
+      }
+      if((variable1==null)) {
+        if(hasOwn.call(input,"boolean")) {
+          (coerced["boolean"]=null);
+        }
+      } else {
+        if(((typeof variable1)==="boolean")) {
+          (coerced["boolean"]=variable1);
+        } else {
+          rt.invalidBoolean(errors,loc1,path1,variable1);
+        }
+      }
+      let variable2=input["string"];
+      if(((variable2!==void 0)&&inherits&&(!hasOwn.call(input,"string")))) {
+        (variable2=void 0);
+      }
+      if((variable2==null)) {
+        if(hasOwn.call(input,"string")) {
+          (coerced["string"]=null);
+        }
+      } else {
+        if(((typeof variable2)==="string")) {
+          (coerced["string"]=variable2);
+        } else {
+          rt.invalidString(errors,loc2,path2,variable2);
+        }
+      }
+      let variable3=input["float"];
+      if(((variable3!==void 0)&&inherits&&(!hasOwn.call(input,"float")))) {
+        (variable3=void 0);
+      }
+      if((variable3==null)) {
+        if(hasOwn.call(input,"float")) {
+          (coerced["float"]=null);
+        }
+      } else {
+        if(Number.isFinite(variable3)) {
+          (coerced["float"]=variable3);
+        } else {
+          rt.invalidFloat(errors,loc3,path3,variable3);
+        }
+      }
+      let variable4=input["custom"];
+      if(((variable4!==void 0)&&inherits&&(!hasOwn.call(input,"custom")))) {
+        (variable4=void 0);
+      }
+      if((variable4==null)) {
+        if(hasOwn.call(input,"custom")) {
+          (coerced["custom"]=null);
+        }
+      } else {
+        try {
+          const parsed=deps[0](variable4);
+          if(((parsed===void 0)||(parsed!==parsed))) {
+            rt.invalid(errors,loc4,path4,variable4,"Expected type Custom.");
+          }
+          (coerced["custom"]=parsed);
+        } catch(error) {
+          rt.invalid(errors,loc4,path4,variable4,"Expected type Custom.",error);
+        }
+      }
+      if(errors.length) {
+        return {errors,coerced:void 0};
+      }
+      return {errors:void 0,coerced};
+    } catch(error) {
+      return rt.caught(error);
+    }
+  };
+})();

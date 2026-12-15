@@ -1,0 +1,78 @@
+---
+source: crates/codegen/src/tests.rs
+expression: source.trim_end()
+---
+(()=> {
+  const hasOwn=Object.prototype.hasOwnProperty;
+  const path0={prev:void 0,key:"choice"};
+  const loc0=[{line:2,column:3}];
+  const known0={__proto__:null,["count"]:true,["constructor"]:true};
+  function object0(value,path,errors,loc) {
+    if((((typeof value)!=="object")||Array.isArray(value))) {
+      rt.invalid(errors,loc,path,value,"Expected type Choice to be an object.");
+      return null;
+    }
+    const out={};
+    const field0=value["count"];
+    if((field0==null)) {
+      if((field0!==void 0)) {
+        (out["count"]=null);
+      }
+    } else {
+      if(Number.isInteger(field0)) {
+        if(((field0>2147483647)||(field0<-2147483648.0))) {
+          rt.invalidIntRange(errors,loc,{prev:path,key:"count"},field0);
+        } else {
+          (out["count"]=field0);
+        }
+      } else {
+        rt.invalidInt(errors,loc,{prev:path,key:"count"},field0);
+      }
+    }
+    const field1=value["constructor"];
+    if((field1==null)) {
+      if((field1!==void 0)) {
+        (out["constructor"]=null);
+      }
+    } else {
+      if(((typeof field1)==="string")) {
+        (out["constructor"]=field1);
+      } else {
+        rt.invalidString(errors,loc,{prev:path,key:"constructor"},field1);
+      }
+    }
+    const unknown=rt.unknownKey(value,known0,hasOwn);
+    if((unknown!==void 0)) {
+      rt.undefinedField(errors,loc,path,value,unknown,"Choice");
+    }
+    if((!rt.validOneOf(value))) {
+      rt.invalid(errors,loc,path,value,"Within OneOf Input Object type \"Choice\", exactly one field must be specified, and the value for that field must be non-null.");
+    }
+    return out;
+  }
+  return function getVariables(input) {
+    try {
+      const errors=[];
+      const coerced={};
+      let variable0=input["choice"];
+      const inputProto=Object.getPrototypeOf(input);
+      const inherits=((inputProto!==Object.prototype)&&(inputProto!==null));
+      if(((variable0!==void 0)&&inherits&&(!hasOwn.call(input,"choice")))) {
+        (variable0=void 0);
+      }
+      if((variable0==null)) {
+        if(hasOwn.call(input,"choice")) {
+          (coerced["choice"]=null);
+        }
+      } else {
+        (coerced["choice"]=object0(variable0,path0,errors,loc0));
+      }
+      if(errors.length) {
+        return {errors,coerced:void 0};
+      }
+      return {errors:void 0,coerced};
+    } catch(error) {
+      return rt.caught(error);
+    }
+  };
+})();

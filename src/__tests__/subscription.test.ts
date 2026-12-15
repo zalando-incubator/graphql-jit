@@ -11,12 +11,18 @@ import {
   ExecutionArgs,
   ExecutionResult,
   GraphQLBoolean,
+  GraphQLEnumType,
+  GraphQLInputObjectType,
   GraphQLInt,
   GraphQLList,
+  GraphQLNonNull,
   GraphQLObjectType,
+  GraphQLScalarType,
   GraphQLSchema,
   GraphQLString,
-  parse
+  parse,
+  subscribe as graphqlSubscribe,
+  versionInfo
 } from "graphql";
 import { compileQuery, isAsyncIterable, isCompiledQuery } from "../execution";
 
@@ -172,6 +178,249 @@ const DummyQueryType = new GraphQLObjectType({
 
 // Check all error cases when initializing the subscription.
 describe("Subscription Initialization Phase", () => {
+  describe("subscription arguments and event variables", () => {
+    const color = new GraphQLEnumType({
+      name: "Color",
+      values: { RED: { value: 42 }, BLUE: { value: 7 } }
+    });
+    const parseValue = jest.fn((value: unknown) => ({ value }));
+    const token = new GraphQLScalarType({
+      name: "Token",
+      parseValue,
+      serialize: (value) => value
+    });
+    const source = jest.fn(async function* (_root, args, _context, info) {
+      yield new Error("Event failed");
+      yield { name: `${info.fieldName} as ${info.path.key}`, args };
+    });
+    const resolve = jest.fn(async (payload, args) => {
+      if (payload instanceof Error) throw payload;
+      return `${payload.name}: ${payload.args.color} → ${args.color}`;
+    });
+    const schema = new GraphQLSchema({
+      query: DummyQueryType,
+      subscription: new GraphQLObjectType({
+        name: "Subscription",
+        fields: {
+          paint: {
+            type: GraphQLString,
+            args: {
+              color: { type: new GraphQLNonNull(color) },
+              finish: { type: GraphQLString, defaultValue: "matte" },
+              details: {
+                type: new GraphQLInputObjectType({
+                  name: "PaintDetails",
+                  fields: {
+                    token: { type: token },
+                    coats: { type: GraphQLInt }
+                  }
+                })
+              }
+            },
+            subscribe: source,
+            resolve
+          }
+        }
+      })
+    });
+
+    it.each([
+      [
+        "renamed variables",
+        `subscription ($shade: Color!, $key: Token!) {
+          preview: paint(color: $shade, finish: "gloss", details: { token: $key, coats: 2 })
+        }`,
+        { shade: "RED", key: "secret" },
+        {
+          color: 42,
+          finish: "gloss",
+          details: { token: { value: "secret" }, coats: 2 }
+        },
+        1
+      ],
+      [
+        "variable and schema defaults",
+        `subscription ($shade: Color! = BLUE, $finish: String) {
+          preview: paint(color: $shade, finish: $finish)
+        }`,
+        {},
+        { color: 7, finish: "matte" },
+        0
+      ],
+      [
+        "enum literal and omitted schema-defaulted argument",
+        `subscription { preview: paint(color: RED) }`,
+        {},
+        { color: 42, finish: "matte" },
+        0
+      ]
+    ])(
+      "matches graphql-js for %s",
+      async (_name, operation, variableValues, fieldArgs, parses) => {
+        const args = { schema, document: parse(operation), variableValues };
+        async function readEvents(
+          run: typeof subscribe | typeof graphqlSubscribe
+        ) {
+          parseValue.mockClear();
+          source.mockClear();
+          resolve.mockClear();
+          const stream = await run(args);
+          if (!isAsyncIterable(stream))
+            throw new Error("Expected a subscription stream");
+          expect(source).toHaveBeenCalledTimes(1);
+          expect(source.mock.calls[0][1]).toEqual(fieldArgs);
+          expect(parseValue).toHaveBeenCalledTimes(parses);
+          const first = await stream.next();
+          const second = await stream.next();
+          // GraphQL.js before 17 coerces the variables again for each event.
+          const reparses =
+            run === graphqlSubscribe && versionInfo.major < 17 ? 2 : 0;
+          expect(parseValue).toHaveBeenCalledTimes(parses * (1 + reparses));
+          expect(resolve.mock.calls.map(([, args]) => args)).toEqual([
+            fieldArgs,
+            fieldArgs
+          ]);
+          expect(first).toMatchObject({
+            done: false,
+            value: {
+              data: { preview: null },
+              errors: [{ message: "Event failed", path: ["preview"] }]
+            }
+          });
+          expect(second).toEqual({
+            done: false,
+            value: {
+              data: {
+                preview: `paint as preview: ${fieldArgs.color} → ${fieldArgs.color}`
+              }
+            }
+          });
+          expect(await stream.next()).toEqual({ done: true, value: undefined });
+          return JSON.parse(JSON.stringify([first, second]));
+        }
+        const expected = await readEvents(graphqlSubscribe);
+        expect(await readEvents(subscribe)).toEqual(expected);
+      }
+    );
+
+    it.each([
+      [
+        "null variable",
+        "subscription ($shade: Color) { preview: paint(color: $shade) }",
+        { shade: null }
+      ],
+      [
+        "missing variable",
+        "subscription ($shade: Color) { preview: paint(color: $shade) }",
+        {}
+      ],
+      ["invalid literal", "subscription { preview: paint(color: GREEN) }", {}],
+      ["missing argument", "subscription { preview: paint }", {}]
+    ])(
+      "reports an argument coercion error for %s at subscribe time",
+      async (_name, operation, variableValues) => {
+        source.mockClear();
+        const args = { schema, document: parse(operation), variableValues };
+        const compiled = compileQuery(schema, args.document);
+        if (!isCompiledQuery(compiled) || !compiled.subscribe) {
+          throw new Error("Expected a compiled subscription");
+        }
+        const actual = await compiled.subscribe(
+          undefined,
+          undefined,
+          variableValues
+        );
+        const expected = await graphqlSubscribe(args);
+        expect(JSON.parse(JSON.stringify(actual))).toEqual(
+          JSON.parse(JSON.stringify(expected))
+        );
+        expect(actual).toMatchObject({ errors: [{ path: ["preview"] }] });
+        expect(source).not.toHaveBeenCalled();
+      }
+    );
+  });
+
+  describe("aliased subscription roots", () => {
+    const schema = new GraphQLSchema({
+      query: DummyQueryType,
+      subscription: new GraphQLObjectType({
+        name: "Subscription",
+        fields: {
+          foo: {
+            type: GraphQLString,
+            subscribe: async function* (_root, _args, _context, info) {
+              yield { foo: `${info.fieldName} as ${info.path.key}` };
+              yield new Error("Event failed");
+            },
+            resolve(payload) {
+              if (payload instanceof Error) throw payload;
+              return payload.foo;
+            }
+          },
+          bar: {
+            type: GraphQLString,
+            subscribe() {
+              throw new Error("Source failed");
+            }
+          }
+        }
+      })
+    });
+    const document = parse(`
+      subscription Renamed { renamed: foo }
+      subscription Colliding { bar: foo }
+      subscription Failing { foo: bar }
+    `);
+
+    it.each([
+      ["Renamed", "renamed"],
+      ["Colliding", "bar"]
+    ])(
+      "delivers events for %s under the response key",
+      async (operationName, key) => {
+        const args = { schema, document, operationName };
+        const actual = await subscribe(args);
+        const expected = await graphqlSubscribe(args);
+        if (!isAsyncIterable(actual) || !isAsyncIterable(expected)) {
+          throw new Error("Expected subscription streams");
+        }
+
+        const first = await actual.next();
+        expect(first).toEqual(await expected.next());
+        expect(first).toEqual({
+          done: false,
+          value: { data: { [key]: `foo as ${key}` } }
+        });
+
+        const second = await actual.next();
+        expect(JSON.parse(JSON.stringify(second))).toEqual(
+          JSON.parse(JSON.stringify(await expected.next()))
+        );
+        expect(second).toMatchObject({
+          done: false,
+          value: {
+            data: { [key]: null },
+            errors: [{ message: "Event failed", path: [key] }]
+          }
+        });
+        expect(await actual.next()).toEqual(await expected.next());
+      }
+    );
+
+    it("reports source errors under the response key", async () => {
+      const args = { schema, document, operationName: "Failing" };
+      const actual = await subscribe(args);
+      const expected = await graphqlSubscribe(args);
+
+      expect(JSON.parse(JSON.stringify(actual))).toEqual(
+        JSON.parse(JSON.stringify(expected))
+      );
+      expect(actual).toMatchObject({
+        errors: [{ message: "Source failed", path: ["foo"] }]
+      });
+    });
+  });
+
   it("accepts multiple subscription fields defined in schema", async () => {
     async function* fooGenerator() {
       yield { foo: "FooValue" };
@@ -409,6 +658,22 @@ describe("Subscription Initialization Phase", () => {
     );
   });
 
+  it("treats a root __typename like a field without an iterator", async () => {
+    const schema = new GraphQLSchema({
+      query: DummyQueryType,
+      subscription: new GraphQLObjectType({
+        name: "Subscription",
+        fields: { foo: { type: GraphQLString } }
+      })
+    });
+
+    const document = parse("subscription { __typename }");
+
+    (await expectPromise(subscribe({ schema, document }))).toRejectWith(
+      "Subscription field must return Async Iterable. Received: undefined."
+    );
+  });
+
   it("resolves to an error for subscription resolver errors", async () => {
     async function subscribeWithFn(subscribeFn: () => any) {
       const schema = new GraphQLSchema({
@@ -482,17 +747,11 @@ describe("Subscription Initialization Phase", () => {
 
     // If we receive variables that cannot be coerced correctly, subscribe() will
     // resolve to an ExecutionResult that contains an informative error description.
-    const result = await subscribe({ schema, document, variableValues });
-    expect(result).toMatchObject({
-      errors: [
-        {
-          message:
-            // DIFF: 'Variable "$arg" got invalid value "meow"; Int cannot represent non-integer value: "meow"',
-            'Variable "$arg" got invalid value "meow"; Expected type Int; Int cannot represent non-integer value: "meow"',
-          locations: [{ line: 2, column: 21 }]
-        }
-      ]
-    });
+    const args = { schema, document, variableValues };
+    const result = await subscribe(args);
+    expect(JSON.parse(JSON.stringify(result))).toEqual(
+      JSON.parse(JSON.stringify(await graphqlSubscribe(args)))
+    );
   });
 });
 
@@ -812,6 +1071,40 @@ describe("Subscription Publish Phase", () => {
       done: true,
       value: undefined
     });
+  });
+
+  it("closes a source without a throw method when the subscription is thrown", async () => {
+    const close = jest.fn(async () => ({ done: true, value: undefined }));
+    const schema = new GraphQLSchema({
+      query: DummyQueryType,
+      subscription: new GraphQLObjectType({
+        name: "Subscription",
+        fields: {
+          message: {
+            type: GraphQLString,
+            subscribe: () => ({
+              [Symbol.asyncIterator]: () => ({
+                next: async () => ({
+                  done: false,
+                  value: { message: "Hello" }
+                }),
+                return: close
+              })
+            })
+          }
+        }
+      })
+    });
+    const stream = await subscribe({
+      schema,
+      document: parse("subscription { message }")
+    });
+    if (!isAsyncIterable(stream) || !stream.throw) {
+      throw new Error("Expected a subscription stream with throw");
+    }
+    const error = new Error("Stop");
+    await expect(stream.throw(error)).rejects.toBe(error);
+    expect(close).toHaveBeenCalledTimes(1);
   });
 
   it("event order is correct for multiple publishes", async () => {

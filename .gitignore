@@ -1,6 +1,7 @@
 dist
 node_modules
 /coverage
+/target/
 *.log
 .stryker-tmp/
 .pnp.*

@@ -676,7 +676,7 @@ describe("Execute: Handles inputs", () => {
           errors: [
             {
               message:
-                'Variable "$a" got invalid value "SerializedValue"; Expected type ComplexThrowingScalar.',
+                'Variable "$input" got invalid value "SerializedValue" at "input.a"; Expected type ComplexThrowingScalar.',
               locations: [{ line: 2, column: 16 }]
             }
           ]
@@ -1446,8 +1446,10 @@ describe("Execute: Handles inputs", () => {
         errors: [
           {
             message:
-              'Argument "input" of required type "String!" was provided the ' +
-              'variable "$foo" which was not provided a runtime value.',
+              versionInfo.major >= 17
+                ? 'Argument "TestType.fieldWithNonNullableStringInput(input:)" has invalid value: Expected variable "$foo" provided to type "String!" to provide a runtime value.'
+                : 'Argument "input" of required type "String!" was provided the ' +
+                  'variable "$foo" which was not provided a runtime value.',
             locations: [{ line: 3, column: 50 }],
             path: ["fieldWithNonNullableStringInput"]
           }
@@ -1833,7 +1835,9 @@ describe("Execute: Handles inputs", () => {
         errors: [
           {
             message:
-              'Argument "input" of non-null type "String!" must not be null.',
+              versionInfo.major >= 17
+                ? 'Argument "TestType.fieldWithNonNullableStringInputAndDefaultArgumentValue(input:)" has invalid value: Expected variable "$optional" provided to non-null type "String!" not to be null.'
+                : 'Argument "input" of non-null type "String!" must not be null.',
             locations: [{ line: 3, column: 73 }],
             path: ["fieldWithNonNullableStringInputAndDefaultArgumentValue"]
           }

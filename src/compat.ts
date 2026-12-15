@@ -1,4 +1,5 @@
 import * as graphql from "graphql";
+import * as printer from "graphql/language/printer.js";
 import {
   GraphQLSchema,
   GraphQLError,
@@ -10,6 +11,7 @@ import {
   type GraphQLObjectType,
   type GraphQLFormattedError,
   type ConstValueNode,
+  type ValueNode,
   type GraphQLInputType,
   type GraphQLEnumType,
   GraphQLScalarType,
@@ -17,6 +19,10 @@ import {
   TypeMetaFieldDef,
   TypeNameMetaFieldDef
 } from "graphql";
+import {
+  getArgumentValues,
+  getVariableValues
+} from "graphql/execution/values.js";
 import { type Maybe } from "./types.js";
 import { type CompilationContext } from "./execution.js";
 
@@ -77,6 +83,46 @@ export function getGraphQLErrorOptions(
   }
 
   return { nodes } as any;
+}
+
+export function printInvalidArgument(value: ValueNode): string {
+  // Recent v16 releases bound the size of literals in diagnostics.
+  const { printForError } = printer as typeof printer & {
+    printForError?: typeof printer.print;
+  };
+  return (printForError ?? printer.print)(value);
+}
+
+export function coerceSubscriptionVariables(
+  schema: GraphQLSchema,
+  operation: OperationDefinitionNode,
+  inputs: Record<string, unknown>
+) {
+  const result = getVariableValues(
+    schema,
+    operation.variableDefinitions ?? [],
+    inputs,
+    {
+      maxErrors: 50
+    }
+  );
+  if (result.errors) return { errors: result.errors };
+  if (versionInfo.major < 17) {
+    const { coerced } = result as typeof result & {
+      coerced: Record<string, unknown>;
+    };
+    return {
+      coerced,
+      getArguments: (field: GraphQLField<any, any>, node: FieldNode) =>
+        getArgumentValues(field, node, coerced as any)
+    };
+  }
+  // v17's argument coercer also needs the sources for variables nested in scalar literals.
+  return {
+    coerced: result.variableValues.coerced,
+    getArguments: (field: GraphQLField<any, any>, node: FieldNode) =>
+      getArgumentValues(field, node, result.variableValues)
+  };
 }
 
 /**
@@ -204,14 +250,4 @@ export function coerceInputValue(
   return versionInfo.major >= 17 && t.coerceInputValue
     ? t.coerceInputValue(value)
     : t.parseValue(value);
-}
-
-/**
- * V17 removes execution context
- * This is a minimal interface to support the execution context for v16 and v17+
- */
-export interface ExecutionContext {
-  errors: Array<GraphQLError> | undefined;
-  completed: boolean;
-  errorPropagation: boolean;
 }

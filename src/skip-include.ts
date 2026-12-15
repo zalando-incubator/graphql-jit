@@ -10,32 +10,44 @@ import {
   valueFromASTUntyped,
   type VariableNode
 } from "graphql";
-import { type CompilationContext, GLOBAL_VARIABLES_NAME } from "./execution.js";
+import type { CompilationContext } from "./execution.js";
 import { getGraphQLErrorOptions } from "./compat.js";
 import { getFieldNodeId } from "./ast.js";
+import type { Cond, OrCond } from "./ir/plan.js";
+import type { BoolValue } from "./ir/plan.js";
+
+type Always = { kind: "true" };
+type DirectiveCondition = {
+  kind: "directive";
+  skip?: BoolValue;
+  include?: BoolValue;
+};
+type SelectionCondition = Always | DirectiveCondition;
 
 /**
- * The condition under which a selection is included, represented as a DAG of
- * `&&` and `||` nodes:
- * - `"true"`: unconditionally included
- * - `AndNode`: all expressions and parent condition must be true
- * - `OrNode`: at least one branch must be true (used when a fragment is spread
- *   multiple times in the same selection set)
+ * The condition of a collected field node, as built while collecting fields.
+ * A fragment's OR node is shared (by identity) by every field collected
+ * through that fragment; it gets a branch per spread.
  */
-export type ShouldInclude = "true" | AndNode | OrNode;
+export type ShouldInclude = SelectionCondition | AndNode | OrNode;
 
 export interface AndNode {
-  readonly kind: "and";
-  readonly parent: ShouldInclude;
-  readonly expressions: readonly string[];
+  kind: "and";
+  parts: [ShouldInclude, ...DirectiveCondition[]];
 }
+export type OrNode = {
+  kind: "or";
+  parts: ShouldInclude[];
+  /** A fragment's condition, shared by its fields. */
+  fragment: boolean;
+};
 
-export interface OrNode {
-  readonly kind: "or";
-  readonly branches: ShouldInclude[];
-}
+/** A planned condition: plan data, or always. */
+export type PlannedCond = Cond | Always;
 
-export const ALWAYS_INCLUDE: ShouldInclude = "true";
+export const ALWAYS_INCLUDE: Always = {
+  kind: "true"
+};
 
 /**
  * Maps (fieldNodes, fieldNode) to that node's skip/include condition.
@@ -72,216 +84,191 @@ export function setFieldNodeShouldInclude(
 export function createFragmentShouldInclude(
   firstBranch: ShouldInclude
 ): OrNode {
-  return { kind: "or", branches: [firstBranch] };
+  return { kind: "or", parts: [firstBranch], fragment: true };
 }
 
 export function addFragmentShouldIncludeBranch(
   node: OrNode,
   branch: ShouldInclude
 ) {
-  if (!node.branches.includes(branch)) {
-    node.branches.push(branch);
+  if (!node.parts.includes(branch)) {
+    node.parts.push(branch);
   }
 }
 
 /**
- * Combines `shouldInclude` with `compiledSkipInclude` using `&&`.
+ * Combines `shouldInclude` with the selection's directives using `&&`.
  */
 export function andShouldInclude(
   shouldInclude: ShouldInclude,
-  compiledSkipInclude: string
+  condition: SelectionCondition
 ): ShouldInclude {
-  if (compiledSkipInclude === "true") {
+  if (condition.kind === "true") {
     return shouldInclude;
   }
-  if (shouldInclude !== "true" && shouldInclude.kind === "and") {
-    if (shouldInclude.expressions.includes(compiledSkipInclude)) {
+  if (shouldInclude.kind === "and") {
+    const key = conditionKey(condition);
+    if (
+      shouldInclude.parts.some(
+        (part, index) => index > 0 && conditionKey(part) === key
+      )
+    ) {
       return shouldInclude;
     }
-    return {
-      kind: "and",
-      parent: shouldInclude.parent,
-      expressions: [...shouldInclude.expressions, compiledSkipInclude]
-    };
+    return { kind: "and", parts: [...shouldInclude.parts, condition] };
   }
-  return {
-    kind: "and",
-    parent: shouldInclude,
-    expressions: [compiledSkipInclude]
-  };
+  return { kind: "and", parts: [shouldInclude, condition] };
 }
 
 /**
- * Compiles the condition under which a field, collected as the given field
- * nodes, is included in its object. The field is included if at least one
- * of the field nodes is.
- *
- * For example,
- *
- * ```graphql
- * {
- *   foo @skip(if: $c1)
- *   ... @skip(if: $c2) { foo @skip(if: $c3) }
- * }
- * ```
- *
- * The condition for `foo` becomes
- *
- * `(compilationFor($c1)) || (compilationFor($c2) && compilationFor($c3))`
- *
- * @returns "true" if the field is always included
+ * Plans the condition under which at least one of the field nodes is
+ * included; undefined when always. The OR for a field stays inline; a
+ * fragment's OR with several branches becomes a shared condition
+ * (`context.conditions`), hash-consed by content.
  */
-export function compileFieldNodesShouldInclude(
+export function planFieldNodesCondition(
   context: CompilationContext,
   fieldNodes: FieldNode[]
-): string {
-  const parts: string[] = [];
-  for (const fieldNode of fieldNodes) {
-    const condition =
-      getFieldNodeShouldInclude(fieldNodes, fieldNode) ?? "true";
-    const compiled = printShouldInclude(context, condition, false);
-    if (compiled === "true") {
-      return "true";
-    }
-    if (!parts.includes(compiled)) {
-      parts.push(compiled);
-    }
+): Cond | undefined {
+  let planned: PlannedCond;
+  if (fieldNodes.length === 1) {
+    planned = planFieldNodeCondition(context, fieldNodes, fieldNodes[0]);
+  } else {
+    const branches = fieldNodes.map(
+      (fieldNode) =>
+        getFieldNodeShouldInclude(fieldNodes, fieldNode) ?? ALWAYS_INCLUDE
+    );
+    planned = planCondition(context, {
+      kind: "or",
+      parts: branches,
+      fragment: false
+    });
   }
-  return parts.join(" || ");
+  return planned.kind === "true" ? undefined : planned;
+}
+
+function planFieldNodeCondition(
+  context: CompilationContext,
+  fieldNodes: FieldNode[],
+  fieldNode: FieldNode
+): PlannedCond {
+  return planCondition(
+    context,
+    getFieldNodeShouldInclude(fieldNodes, fieldNode) ?? ALWAYS_INCLUDE
+  );
 }
 
 export function getFieldNodesConditionKey(
   context: CompilationContext,
   fieldNodes: FieldNode[]
 ): string {
-  return fieldNodes
-    .map((fieldNode) => {
-      const condition =
-        getFieldNodeShouldInclude(fieldNodes, fieldNode) ?? "true";
-      return `${getFieldNodeId(context, fieldNode)}:${printShouldInclude(
-        context,
-        condition,
-        false
-      )}`;
-    })
-    .join(",");
+  if (fieldNodes.length === 1) {
+    const node = fieldNodes[0];
+    const id = getFieldNodeId(context, node);
+    const condition = planFieldNodeCondition(context, fieldNodes, node);
+    // The prefix distinguishes the common case from serialized tuples.
+    return condition.kind === "true"
+      ? "#" + id
+      : JSON.stringify([[id, condition]]);
+  }
+  return JSON.stringify(
+    fieldNodes.map((fieldNode) => [
+      getFieldNodeId(context, fieldNode),
+      planFieldNodeCondition(context, fieldNodes, fieldNode)
+    ])
+  );
 }
 
-function printShouldInclude(
-  context: CompilationContext,
-  node: ShouldInclude,
-  inAnd: boolean
-): string {
-  if (node === "true") {
-    return "true";
-  }
-  if (node.kind === "and") {
-    const parentStr = printShouldInclude(context, node.parent, true);
-    const parts: string[] = [];
-    if (parentStr !== "true") {
-      parts.push(parentStr);
-    }
-    for (const expr of node.expressions) {
-      if (!parts.includes(expr)) {
-        parts.push(expr);
-      }
-    }
-    if (parts.length === 1) {
-      return parts[0];
-    }
-    const joined = parts.join(" && ");
-    return inAnd ? joined : `(${joined})`;
-  }
+// The normalized IR retains the grouping of the source used by the old keys.
+// In particular, a directive with both comparisons is distinct from an AND
+// assembled from two separate directives.
+function conditionKey(condition: ShouldInclude | PlannedCond): string {
+  return JSON.stringify(condition);
+}
 
-  // OrNode
-  const cached = context.printedOrNodes.get(node);
+function planCondition(
+  context: CompilationContext,
+  node: ShouldInclude
+): PlannedCond {
+  if (node.kind === "and") {
+    const [parent, ...directives] = node.parts;
+    const plannedParent = planCondition(context, parent);
+    if (plannedParent.kind === "true") {
+      return directives.length === 1
+        ? directives[0]
+        : { kind: "and", parts: directives };
+    }
+    const parentKey = conditionKey(plannedParent);
+    const parts = [
+      plannedParent,
+      ...directives.filter((part) => conditionKey(part) !== parentKey)
+    ];
+    return parts.length === 1 ? plannedParent : { kind: "and", parts };
+  }
+  if (node.kind !== "or") {
+    return node;
+  }
+  const cached = context.resolvedOrNodes.get(node);
   if (cached !== undefined) {
     return cached;
   }
 
-  const branchStrs: string[] = [];
-  for (const branch of node.branches) {
-    const str = printShouldInclude(context, branch, false);
-    if (str === "true") {
-      context.printedOrNodes.set(node, "true");
-      return "true";
+  const distinct = new Map<string, Cond>();
+  for (const branch of node.parts) {
+    const condition = planCondition(context, branch);
+    if (condition.kind === "true") {
+      if (node.fragment) {
+        context.resolvedOrNodes.set(node, ALWAYS_INCLUDE);
+      }
+      return ALWAYS_INCLUDE;
     }
-    if (!branchStrs.includes(str)) {
-      branchStrs.push(str);
-    }
+    distinct.set(conditionKey(condition), condition);
   }
 
-  if (branchStrs.length === 1) {
-    const single = branchStrs[0];
-    context.printedOrNodes.set(node, single);
-    return single;
+  const parts = [...distinct.values()];
+  if (parts.length === 1) {
+    if (node.fragment) {
+      context.resolvedOrNodes.set(node, parts[0]);
+    }
+    return parts[0];
   }
-
-  const expr = branchStrs.join(" || ");
-  let slot = context.conditionIndexByExpr.get(expr);
-  if (slot === undefined) {
-    slot = context.conditions.length;
-    context.conditions.push(expr);
-    context.conditionIndexByExpr.set(expr, slot);
+  const result: OrCond = { kind: "or", parts };
+  if (!node.fragment) {
+    return result;
   }
-  const ref = `__context.conditions[${slot}]`;
-  context.printedOrNodes.set(node, ref);
-  return ref;
+  // Fragment conditions are computed once per execution; equal ones share
+  // an entry.
+  const key = conditionKey(result);
+  let id = context.conditionIndexByKey.get(key);
+  if (id === undefined) {
+    id = context.conditions.length;
+    context.conditions.push(result);
+    context.conditionIndexByKey.set(key, id);
+  }
+  const resolved: Cond = { kind: "shared", id };
+  context.resolvedOrNodes.set(node, resolved);
+  return resolved;
 }
 
 /**
- * Compiles directives `skip` and `include` and generates the compilation
- * code based on GraphQL specification.
- *
- * @param node {SelectionNode} The selection node (field/fragment/inline-fragment)
- * for which we generate the compiled skipInclude.
+ * Compiles the selection's @skip and @include directives into condition IR.
  */
-export function compileSkipInclude(
+export function planSkipInclude(
   compilationContext: CompilationContext,
   node: SelectionNode
-): string {
+): SelectionCondition {
   // minor optimization to avoid compilation if there are no directives
   if (node.directives == null || node.directives.length < 1) {
-    return "true";
+    return ALWAYS_INCLUDE;
   }
 
-  const { skipValue, includeValue } = compileSkipIncludeDirectiveValues(
-    compilationContext,
-    node.directives
-  );
-
-  /**
-   * Spec: https://spec.graphql.org/June2018/#sec--include
-   *
-   * Neither @skip nor @include has precedence over the other.
-   * In the case that both the @skip and @include directives
-   * are provided in on the same the field or fragment, it must
-   * be queried only if the @skip condition is false and the
-   * @include condition is true. Stated conversely, the field
-   * or fragment must not be queried if either the @skip
-   * condition is true or the @include condition is false.
-   */
-  if (skipValue != null && includeValue != null) {
-    return `(${skipValue} === false && ${includeValue} === true)`;
-  } else if (skipValue != null) {
-    return `(${skipValue} === false)`;
-  } else if (includeValue != null) {
-    return `(${includeValue} === true)`;
-  } else {
-    return `true`;
-  }
+  return planSkipIncludeDirectiveValues(compilationContext, node.directives);
 }
 
-/**
- * Compile skip or include directive values into JIT compatible
- * runtime code.
- *
- * @param directives {readonly DirectiveNode[]}
- */
-function compileSkipIncludeDirectiveValues(
+function planSkipIncludeDirectiveValues(
   compilationContext: CompilationContext,
   directives: readonly DirectiveNode[]
-) {
+): SelectionCondition {
   const skipDirective = directives.find(
     (it) => it.name.value === GraphQLSkipDirective.name
   );
@@ -289,32 +276,22 @@ function compileSkipIncludeDirectiveValues(
     (it) => it.name.value === GraphQLIncludeDirective.name
   );
 
-  const skipValue = skipDirective
-    ? compileSkipIncludeDirective(compilationContext, skipDirective)
-    : // The null here indicates the absense of the directive
-      // which is later used to determine if both skip and include
-      // are present
-      null;
-  const includeValue = includeDirective
-    ? compileSkipIncludeDirective(compilationContext, includeDirective)
-    : // The null here indicates the absense of the directive
-      // which is later used to determine if both skip and include
-      // are present
-      null;
+  const skip = skipDirective
+    ? planSkipIncludeDirective(compilationContext, skipDirective)
+    : undefined;
+  const include = includeDirective
+    ? planSkipIncludeDirective(compilationContext, includeDirective)
+    : undefined;
 
-  return { skipValue, includeValue };
+  return skip || include
+    ? { kind: "directive", skip, include }
+    : ALWAYS_INCLUDE;
 }
 
-/**
- * Compile the skip/include directive node. Resolve variables to it's
- * path from context, resolve scalars to their respective values.
- *
- * @param directive {DirectiveNode}
- */
-function compileSkipIncludeDirective(
+function planSkipIncludeDirective(
   compilationContext: CompilationContext,
   directive: DirectiveNode
-) {
+): BoolValue {
   const ifNode = directive.arguments?.find((it) => it.name.value === "if");
   if (ifNode == null) {
     throw new GraphQLError(
@@ -326,9 +303,7 @@ function compileSkipIncludeDirective(
   switch (ifNode.value.kind) {
     case Kind.VARIABLE:
       validateSkipIncludeVariableType(compilationContext, ifNode.value);
-      return `${GLOBAL_VARIABLES_NAME}[${JSON.stringify(
-        ifNode.value.name.value
-      )}]`;
+      return { kind: "variable", name: ifNode.value.name.value };
     case Kind.BOOLEAN: {
       // A hand-built document can hold any value here.
       const value: unknown = ifNode.value.value;
@@ -340,7 +315,7 @@ function compileSkipIncludeDirective(
           getGraphQLErrorOptions([ifNode])
         );
       }
-      return value ? "true" : "false";
+      return { kind: "literal", value };
     }
     default:
       throw new GraphQLError(

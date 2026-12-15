@@ -43,7 +43,7 @@ import {
   addFragmentShouldIncludeBranch,
   ALWAYS_INCLUDE,
   andShouldInclude,
-  compileSkipInclude,
+  planSkipInclude,
   createFragmentShouldInclude,
   getFieldNodeShouldInclude,
   type OrNode,
@@ -67,7 +67,7 @@ const inspect = createInspect();
  *
  * As skip/include directives can only be evaluated at runtime,
  * the condition under which each collected field node is included
- * is recorded with it; see `compileFieldNodesShouldInclude`.
+ * is recorded with it; see `planFieldNodesCondition`.
  */
 export function collectFields(
   compilationContext: CompilationContext,
@@ -127,7 +127,7 @@ function collectFieldsImpl(
           selection,
           andShouldInclude(
             shouldInclude,
-            compileSkipInclude(compilationContext, selection)
+            planSkipInclude(compilationContext, selection)
           )
         );
         break;
@@ -148,7 +148,7 @@ function collectFieldsImpl(
           selection.selectionSet.selections,
           andShouldInclude(
             shouldInclude,
-            compileSkipInclude(compilationContext, selection)
+            planSkipInclude(compilationContext, selection)
           )
         );
         break;
@@ -166,7 +166,7 @@ function collectFieldsImpl(
 
         const fragmentShouldInclude = andShouldInclude(
           shouldInclude,
-          compileSkipInclude(compilationContext, selection)
+          planSkipInclude(compilationContext, selection)
         );
 
         // If a fragment is spread multiple times under different @skip/@include checks,
@@ -288,12 +288,18 @@ export interface ObjectPath {
   prev: ObjectPath | undefined;
   key: string;
   type: ResponsePathType;
+  implicitListItem?: true;
 }
 
-interface MissingVariablePath {
+interface VariablePath {
   valueNode: VariableNode;
+  type: GraphQLInputType;
   path?: ObjectPath;
-  argument?: { definition: GraphQLArgument; node: ArgumentNode };
+  hasDefault?: boolean;
+}
+
+interface ArgumentVariable extends VariablePath {
+  argument: { definition: GraphQLArgument; node: ArgumentNode };
 }
 
 export interface Arguments {
@@ -301,7 +307,7 @@ export interface Arguments {
   types: { [argument: string]: GraphQLInputType };
   /** The nodes of the arguments given in the document. */
   nodes: { [argument: string]: ArgumentNode };
-  missing: MissingVariablePath[];
+  missing: ArgumentVariable[];
 }
 
 /**
@@ -319,14 +325,15 @@ export function getArgumentDefs(
   const values: { [key: string]: any } = {};
   const types: { [key: string]: GraphQLInputType } = {};
   const nodes: { [key: string]: ArgumentNode } = {};
-  const missing: MissingVariablePath[] = [];
+  const missing: ArgumentVariable[] = [];
   const argDefs = def.args;
   const argNodes = node.arguments || [];
   const argNodeMap = keyMap(argNodes, (arg) => arg.name.value);
   for (const argDef of argDefs) {
     const name = argDef.name;
     types[name] = argDef.type;
-    if (hasDefaultValue(argDef)) {
+    const hasDefault = hasDefaultValue(argDef);
+    if (hasDefault) {
       // handle v16 defaultValue, and v17 default.value/default.literal
       values[name] = getDefaultValue(argDef);
     }
@@ -340,6 +347,8 @@ export function getArgumentDefs(
       hasVariables = true;
       missing.push({
         valueNode: argumentNode.value,
+        type: argType,
+        hasDefault,
         path: addPath(undefined, name, "literal"),
         argument: { definition: argDef, node: argumentNode }
       });
@@ -359,9 +368,10 @@ export function getArgumentDefs(
 
       if (isASTValueWithVariables(coercedValue)) {
         missing.push(
-          ...coercedValue.variables.map(({ valueNode, path }) => ({
-            valueNode,
-            path: addPath(path, name, "literal")
+          ...coercedValue.variables.map((variable) => ({
+            ...variable,
+            path: addPath(variable.path, name, "literal"),
+            argument: { definition: argDef, node: argumentNode }
           }))
         );
       }
@@ -385,7 +395,7 @@ export function getArgumentDefs(
 
 interface ASTValueWithVariables {
   value: object | string | boolean | symbol | number | null | any[];
-  variables: MissingVariablePath[];
+  variables: VariablePath[];
 }
 
 function isASTValueWithVariables(x: any): x is ASTValueWithVariables {
@@ -400,6 +410,10 @@ export function valueFromAST(
   valueNode: ValueNode,
   type: GraphQLInputType
 ): undefined | ASTValue | ASTValueWithVariables {
+  if (valueNode.kind === Kind.VARIABLE) {
+    return { value: null, variables: [{ valueNode, type }] };
+  }
+
   if (isNonNullType(type)) {
     if (valueNode.kind === Kind.NULL) {
       return; // Invalid: intentionally return no value.
@@ -414,15 +428,11 @@ export function valueFromAST(
     };
   }
 
-  if (valueNode.kind === Kind.VARIABLE) {
-    return { value: null, variables: [{ valueNode, path: undefined }] };
-  }
-
   if (isListType(type)) {
     const itemType = type.ofType;
     if (valueNode.kind === Kind.LIST) {
       const coercedValues = [];
-      const variables: MissingVariablePath[] = [];
+      const variables: VariablePath[] = [];
       const itemNodes = valueNode.values;
       for (let i = 0; i < itemNodes.length; i++) {
         const itemNode = itemNodes[i];
@@ -430,6 +440,7 @@ export function valueFromAST(
           coercedValues.push(null);
           variables.push({
             valueNode: itemNode,
+            type: itemType,
             path: addPath(undefined, i.toString(), "literal")
           });
         } else {
@@ -440,9 +451,9 @@ export function valueFromAST(
           coercedValues.push(itemValue.value);
           if (isASTValueWithVariables(itemValue)) {
             variables.push(
-              ...itemValue.variables.map(({ valueNode, path }) => ({
-                valueNode,
-                path: addPath(path, i.toString(), "literal")
+              ...itemValue.variables.map((variable) => ({
+                ...variable,
+                path: addPath(variable.path, i.toString(), "literal")
               }))
             );
           }
@@ -458,9 +469,12 @@ export function valueFromAST(
     if (isASTValueWithVariables(coercedValue)) {
       return {
         value: [coercedValue.value],
-        variables: coercedValue.variables.map(({ valueNode, path }) => ({
-          valueNode,
-          path: addPath(path, "0", "literal")
+        variables: coercedValue.variables.map((variable) => ({
+          ...variable,
+          path: {
+            ...addPath(variable.path, "0", "literal"),
+            implicitListItem: true
+          }
         }))
       };
     }
@@ -472,11 +486,12 @@ export function valueFromAST(
       return; // Invalid: intentionally return no value.
     }
     const coercedObj = Object.create(null);
-    const variables: MissingVariablePath[] = [];
+    const variables: VariablePath[] = [];
     const fieldNodes = keyMap(valueNode.fields, (field) => field.name.value);
     const fields = Object.values(type.getFields());
     for (const field of fields) {
-      if (hasDefaultValue(field)) {
+      const hasDefault = hasDefaultValue(field);
+      if (hasDefault) {
         coercedObj[field.name] = getDefaultValue(field);
       }
       const fieldNode = fieldNodes[field.name];
@@ -489,9 +504,11 @@ export function valueFromAST(
       }
       if (isASTValueWithVariables(fieldValue)) {
         variables.push(
-          ...fieldValue.variables.map(({ valueNode, path }) => ({
-            valueNode,
-            path: addPath(path, field.name, "literal")
+          ...fieldValue.variables.map((variable) => ({
+            valueNode: variable.valueNode,
+            type: variable.type,
+            hasDefault: variable.path ? variable.hasDefault : hasDefault,
+            path: addPath(variable.path, field.name, "literal")
           }))
         );
       }
@@ -620,18 +637,6 @@ export function addPath(
   type: ResponsePathType = "literal"
 ): ObjectPath {
   return { prev: responsePath, key, type };
-}
-
-export function flattenPath(
-  path: ObjectPath
-): Array<{ key: string; type: ResponsePathType }> {
-  const flattened = [];
-  let curr: ObjectPath | undefined = path;
-  while (curr) {
-    flattened.push({ key: curr.key, type: curr.type });
-    curr = curr.prev;
-  }
-  return flattened;
 }
 
 function isInvalid(value: any): boolean {

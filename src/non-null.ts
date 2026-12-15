@@ -3,6 +3,7 @@ import {
   type FieldNode,
   type GraphQLError,
   type GraphQLType,
+  isLeafType,
   isListType,
   isNonNullType,
   isObjectType,
@@ -232,6 +233,10 @@ function transformNode(
   type: GraphQLType,
   memo: Map<string, QueryMetadata | null>
 ): QueryMetadata | null {
+  const nonNull = isNonNullType(type);
+  // Leaves never contribute nullability metadata, even when non-null.
+  if (isLeafType(nonNull ? type.ofType : type)) return null;
+
   const memoKey = `${type.toString()}|${fieldNodes
     .map((n) => getFieldNodeId(compilationContext, n))
     .join(",")}`;
@@ -239,7 +244,7 @@ function transformNode(
     return memo.get(memoKey) ?? null;
   }
   let result: QueryMetadata | null = null;
-  if (isNonNullType(type)) {
+  if (nonNull) {
     const nullable = transformNode(
       compilationContext,
       fieldNodes,

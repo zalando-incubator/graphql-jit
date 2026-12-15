@@ -1,0 +1,78 @@
+---
+source: crates/codegen/src/tests.rs
+expression: source.trim_end()
+---
+(()=> {
+  const hasOwn=Object.prototype.hasOwnProperty;
+  const path0={prev:void 0,key:"matrix"};
+  const loc0=[{line:2,column:3}];
+  function list0(value,path,errors,loc,variableInput) {
+    const items=(Array.isArray(value)?value:rt.iterableToArray(value));
+    const many=(items!==void 0);
+    const src=(many?items:[value]);
+    const out=[];
+    for(let i=0;(i<src.length);(i++)) {
+      const item=src[i];
+      const itemPath=(many?{prev:path,key:i}:path);
+      const itemHasValue=(many?(item!==void 0):((variableInput!==void 0)?hasOwn.call(variableInput,path.key):true));
+      if((item==null)) {
+        rt.requiredNested(errors,loc,itemPath,value,"Int!",itemHasValue);
+      } else {
+        if(Number.isInteger(item)) {
+          if(((item>2147483647)||(item<-2147483648.0))) {
+            rt.invalidIntRange(errors,loc,itemPath,item);
+          } else {
+            (out[i]=item);
+          }
+        } else {
+          rt.invalidInt(errors,loc,itemPath,item);
+        }
+      }
+    }
+    return out;
+  }
+  function list1(value,path,errors,loc,variableInput) {
+    const items=(Array.isArray(value)?value:rt.iterableToArray(value));
+    const many=(items!==void 0);
+    const src=(many?items:[value]);
+    const out=[];
+    for(let i=0;(i<src.length);(i++)) {
+      const item=src[i];
+      const itemPath=(many?{prev:path,key:i}:path);
+      const itemHasValue=(many?(item!==void 0):((variableInput!==void 0)?hasOwn.call(variableInput,path.key):true));
+      if((item==null)) {
+        if(itemHasValue) {
+          (out[i]=null);
+        }
+      } else {
+        (out[i]=list0(item,itemPath,errors,loc));
+      }
+    }
+    return out;
+  }
+  return function getVariables(input) {
+    try {
+      const errors=[];
+      const coerced={};
+      let variable0=input["matrix"];
+      const inputProto=Object.getPrototypeOf(input);
+      const inherits=((inputProto!==Object.prototype)&&(inputProto!==null));
+      if(((variable0!==void 0)&&inherits&&(!hasOwn.call(input,"matrix")))) {
+        (variable0=void 0);
+      }
+      if((variable0==null)) {
+        if(hasOwn.call(input,"matrix")) {
+          (coerced["matrix"]=null);
+        }
+      } else {
+        (coerced["matrix"]=list1(variable0,path0,errors,loc0,input));
+      }
+      if(errors.length) {
+        return {errors,coerced:void 0};
+      }
+      return {errors:void 0,coerced};
+    } catch(error) {
+      return rt.caught(error);
+    }
+  };
+})();
