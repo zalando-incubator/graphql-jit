@@ -3,9 +3,11 @@ const { spawnSync } = require("node:child_process");
 const {
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   rmSync,
   statSync,
-  unlinkSync
+  unlinkSync,
+  writeFileSync
 } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join, resolve } = require("node:path");
@@ -30,11 +32,15 @@ function run(command, args, cwd) {
 function smoke(assert, graphql, jit, missing) {
   const schema = graphql.buildSchema("type Query { value(input: Int!): Int }");
   schema.getQueryType().getFields().value.resolve = (_root, args) => args.input;
-  const document = graphql.parse("query ($input: Int!) { value(input: $input) }");
+  const document = graphql.parse(
+    "query ($input: Int!) { value(input: $input) }"
+  );
   function compile() {
     const result = jit.compileQuery(schema, document);
     assert.ok(jit.isCompiledQuery(result));
-    assert.deepStrictEqual(result.query({}, {}, { input: 4 }), { data: { value: 4 } });
+    assert.deepStrictEqual(result.query({}, {}, { input: 4 }), {
+      data: { value: 4 }
+    });
   }
   if (!missing) {
     jit.preloadWasm();
@@ -107,6 +113,32 @@ try {
     }
   }
   console.log("CJS and ESM: synchronous WASM and missing-file error passed");
+
+  // Runtimes without the "node" condition resolve #wasm-bytes to the inlined
+  // module, so compilation must work with compiler.wasm gone from disk.
+  for (const format of ["cjs", "esm"]) {
+    const file = join(
+      scratch,
+      "node_modules/graphql-jit/dist",
+      format,
+      "package.json"
+    );
+    const manifest = JSON.parse(readFileSync(file, "utf8"));
+    delete manifest.imports["#wasm-bytes"].node;
+    writeFileSync(file, JSON.stringify(manifest));
+  }
+  for (const [type, load] of Object.entries(imports)) {
+    run(
+      process.execPath,
+      [
+        `--input-type=${type}`,
+        "-e",
+        `${load}\n(${smoke})(assert, graphql, jit, false)`
+      ],
+      work
+    );
+  }
+  console.log("CJS and ESM: inlined WASM works without compiler.wasm");
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

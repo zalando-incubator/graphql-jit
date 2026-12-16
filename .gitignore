@@ -11,3 +11,5 @@ node_modules
 !.yarn/releases
 !.yarn/sdks
 !.yarn/versions
+/wasm-bytes.data.cjs
+/wasm-bytes.data.d.cts
