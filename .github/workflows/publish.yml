@@ -28,9 +28,12 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
-          yarn install --immutable
+      - uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          cache-key: test
+          save-cache: "false"
+      - run: yarn install --immutable
 
       - name: Publish Next Canary
         if: github.event_name == 'push' && github.ref_name == 'main'

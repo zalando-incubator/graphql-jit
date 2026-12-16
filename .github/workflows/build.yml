@@ -22,10 +22,14 @@ jobs:
           node-version: 24
           cache-key-prefix: lint
 
+      - uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          components: rustfmt clippy
+          cache-key: lint
+
       - name: Install dependencies
-        run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown --component rustfmt --component clippy
-          yarn install
+        run: yarn install
 
       - name: Rust format, lint, and tests
         run: |
@@ -61,9 +65,15 @@ jobs:
       - name: Use GraphQL v${{matrix.graphql-version}}
         run: node ./scripts/match-graphql.js ${{matrix.graphql-version}}
 
+      - uses: ./.github/actions/setup-rust
+        with:
+          toolchain: ${{ env.RUSTUP_TOOLCHAIN }}
+          cache-key: test
+          # all matrix jobs build the same Rust code; save the cache once
+          save-cache: ${{ matrix.node-version == 24 && matrix.graphql-version == 16 }}
+
       - name: Install dependencies
         run: |
-          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown
           yarn config set enableImmutableInstalls false
           yarn install
 

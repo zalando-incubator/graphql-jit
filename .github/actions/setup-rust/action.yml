@@ -1,0 +1,47 @@
+name: "Setup Rust"
+description: "Install the pinned Rust toolchain (cached) and cache cargo registry and target"
+inputs:
+  toolchain:
+    description: "Rust toolchain version"
+    required: true
+  components:
+    description: "Space separated rustup components to install"
+    required: false
+    default: ""
+  cache-key:
+    description: "Shared key for the cargo/target cache"
+    required: true
+  save-cache:
+    description: "Whether this job saves the cargo/target cache"
+    required: false
+    default: "true"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Cache rustup toolchain
+      id: rustup-cache
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.rustup/toolchains
+          ~/.rustup/update-hashes
+          ~/.rustup/settings.toml
+        key: rustup-${{ runner.os }}-${{ inputs.toolchain }}-${{ inputs.components }}
+
+    - name: Install Rust ${{ inputs.toolchain }}
+      if: steps.rustup-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        TOOLCHAIN: ${{ inputs.toolchain }}
+        COMPONENTS: ${{ inputs.components }}
+      run: |
+        args=()
+        for c in $COMPONENTS; do args+=(--component "$c"); done
+        rustup toolchain install "$TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown "${args[@]}"
+
+    - name: Cache cargo registry and target
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        shared-key: ${{ inputs.cache-key }}
+        save-if: ${{ inputs.save-cache }}
