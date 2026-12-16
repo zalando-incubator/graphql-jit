@@ -41,7 +41,7 @@ runs:
         rustup toolchain install "$TOOLCHAIN" --profile minimal --target wasm32-unknown-unknown "${args[@]}"
 
     - name: Cache cargo registry and target
-      uses: Swatinem/rust-cache@e9d7b9f1e587218970671bac74e5511ed9506e6a # v2
+      uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       with:
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.save-cache }}
