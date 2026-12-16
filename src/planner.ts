@@ -20,7 +20,6 @@ import {
   isNonNullType,
   isObjectType,
   isSpecifiedScalarType,
-  Kind,
   print,
   TypeNameMetaFieldDef,
   versionInfo
@@ -32,6 +31,7 @@ import {
   type FieldsAndNodes,
   getArgumentDefs,
   getFieldNodeId,
+  type ObjectPath,
   resolveFieldDef
 } from "./ast.js";
 import { coerceOutputValue, printInvalidArgument } from "./compat.js";
@@ -576,17 +576,10 @@ function planArguments(
       variable: varName,
       path
     };
-    if (isNonNullType(variable.type)) {
-      const declaredNonNull = context.operation.variableDefinitions?.some(
-        ({ variable, type }) =>
-          variable.name.value === varName && type.kind === Kind.NON_NULL_TYPE
-      );
-      const direct = path.length === 1;
-      // Direct arguments already had a runtime guard. For nested uses, a
-      // non-null declaration is checked by variable coercion itself.
-      if (direct || !declaredNonNull) {
-        entry.nonNull = planVariableCheck(variable, direct, !!declaredNonNull);
-      }
+    if (isNonNullType(variable.type) || variable.oneOf) {
+      // A custom scalar may parse a non-null variable to null, so the check
+      // is planned for every use in a non-null or @oneOf position.
+      entry.nonNull = planVariableCheck(variable, path.length === 1);
     }
     variables.push(entry);
   }
@@ -603,20 +596,25 @@ function planArguments(
 
 function planVariableCheck(
   variable: Arguments["missing"][number],
-  direct: boolean,
-  declaredNonNull: boolean
+  direct: boolean
 ) {
-  const { valueNode, type, hasDefault, argument } = variable;
+  const { valueNode, type, hasDefault, argument, oneOf } = variable;
   const { definition, node } = argument;
   const name = valueNode.name.value;
   let nullMessage: string;
   let missingMessage: string;
-  let at = computeLocations([valueNode]);
-  if (versionInfo.major >= 17 && !declaredNonNull) {
+  let at = computeLocations([oneOf ? oneOf.node : valueNode]);
+  if (versionInfo.major >= 17) {
     // The assignment path includes implicit singleton list items; the
     // GraphQL.js diagnostic path only includes indices written in the AST.
-    let path = "";
+    const parts: ObjectPath[] = [];
     for (let part = variable.path?.prev; part; part = part.prev) {
+      parts.push(part);
+    }
+    // The diagnostic of a @oneOf field points at the input object itself.
+    if (oneOf) parts.pop();
+    let path = "";
+    for (const part of parts) {
       if (!part.implicitListItem) {
         path += /^\d/.test(part.key) ? `[${part.key}]` : `.${part.key}`;
       }
@@ -624,8 +622,14 @@ function planVariableCheck(
     const prefix = `Argument "${definition}" has invalid value${
       path ? ` at ${path}` : ""
     }: Expected variable "$${name}" provided to`;
-    nullMessage = `${prefix} non-null type "${type}" not to be null.`;
-    missingMessage = `${prefix} type "${type}" to provide a runtime value.`;
+    if (oneOf) {
+      const target = `field "${oneOf.field}" for OneOf Input Object type "${oneOf.type}"`;
+      nullMessage = `${prefix} ${target} not to be null.`;
+      missingMessage = `${prefix} ${target} to provide a runtime value.`;
+    } else {
+      nullMessage = `${prefix} non-null type "${type}" not to be null.`;
+      missingMessage = `${prefix} type "${type}" to provide a runtime value.`;
+    }
   } else if (direct) {
     nullMessage = `Argument "${definition.name}" of non-null type "${type}" must not be null.`;
     missingMessage = `Argument "${definition.name}" of required type "${type}" was provided the variable "$${name}" which was not provided a runtime value.`;

@@ -21,13 +21,15 @@ const schema = buildSchema(`
   input Input { a: Int! = 5 }
   input Deep { inputs: [Input!] }
   input Custom { token: Token! = "default" }
-  ${supportsOneOf ? "input Choice @oneOf { custom: Custom }" : ""}
+  input Strict { token: Token! }
+  ${supportsOneOf ? "input Choice @oneOf { custom: Custom, count: Int }" : ""}
   type Query {
     input(i: Input = {a: 99}): String
     list(items: [Int!]): String
     deep(d: Deep): String
     arg(a: Int! = 6): String
     custom(c: Custom): String
+    strict(c: Strict): String
     ${supportsOneOf ? "choice(c: Choice): String" : ""}
   }
   type Subscription {
@@ -74,6 +76,7 @@ const cases = [
   ["scalar input", "($n: Token) { result: custom(c: {token: $n}) }", "valid"],
   ...(supportsOneOf
     ? [
+        ["oneOf field", "($n: Int) { result: choice(c: {count: $n}) }", 3],
         [
           "oneOf holding a scalar input",
           "($n: Token) { result: choice(c: {custom: {token: $n}}) }",
@@ -90,7 +93,11 @@ describe.each(cases)(
       "matches graphql-js with a %s variable",
       async (kind) => {
         const document = parse(`query ${operation}`);
-        expect(validate(schema, document)).toEqual([]);
+        // Validation rejects a nullable variable in a @oneOf field, but
+        // execution still has to hold for unvalidated documents.
+        if (!_name.startsWith("oneOf field")) {
+          expect(validate(schema, document)).toEqual([]);
+        }
         const variableValues =
           kind === "absent" ? {} : { n: kind === "null" ? null : valid };
         const expected = await execute({ schema, document, variableValues });
@@ -104,7 +111,7 @@ describe.each(cases)(
           variableValues
         );
         expect(formatted(actual)).toEqual(formatted(expected));
-        expect(resolve).toHaveBeenCalledTimes(kind === "null" ? 0 : 1);
+        expect(resolve).toHaveBeenCalledTimes(expected.errors ? 0 : 1);
       }
     );
   }
@@ -138,6 +145,20 @@ test("checks null returned from a nullable variable's scalar coercer", async () 
   expect(resolve).not.toHaveBeenCalled();
 });
 
+test("checks null returned from a non-null variable's scalar coercer", async () => {
+  const document = parse(
+    "query ($n: Token!) { result: strict(c: {token: $n}) }"
+  );
+  const variableValues = { n: "nullish" };
+  const expected = await execute({ schema, document, variableValues });
+  const compiled = compileQuery(schema, document);
+  if (!isCompiledQuery(compiled)) throw new Error(JSON.stringify(compiled));
+  resolve.mockClear();
+  expect(
+    formatted(await compiled.query(undefined, undefined, variableValues))
+  ).toEqual(formatted(expected));
+  expect(resolve).not.toHaveBeenCalled();
+});
 describe.each([
   ["source argument", "result: event(i: {a: $n})"],
   ["event argument", "stream { result: input(i: {a: $n}) }"]
