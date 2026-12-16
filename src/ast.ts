@@ -26,7 +26,8 @@ import {
   type SelectionNode,
   isAbstractType,
   Location,
-  type ConstValueNode
+  type ConstValueNode,
+  type ObjectValueNode
 } from "graphql";
 import { type CompilationContext } from "./execution.js";
 import createInspect from "./inspect.js";
@@ -296,6 +297,8 @@ interface VariablePath {
   type: GraphQLInputType;
   path?: ObjectPath;
   hasDefault?: boolean;
+  /** Set when the variable is the value of a field of a @oneOf input object. */
+  oneOf?: { field: string; type: string; node: ObjectValueNode };
 }
 
 interface ArgumentVariable extends VariablePath {
@@ -508,6 +511,11 @@ export function valueFromAST(
             valueNode: variable.valueNode,
             type: variable.type,
             hasDefault: variable.path ? variable.hasDefault : hasDefault,
+            oneOf: variable.path
+              ? variable.oneOf
+              : type.isOneOf
+              ? { field: field.name, type: type.name, node: valueNode }
+              : undefined,
             path: addPath(variable.path, field.name, "literal")
           }))
         );
