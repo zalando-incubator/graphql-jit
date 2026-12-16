@@ -34,7 +34,7 @@ jobs:
           yarn test:rust
 
       - name: Format and Lint check
-        run: yarn check-tsc && yarn lint && yarn build && yarn check-exports && yarn check-wasm-package
+        run: yarn build && yarn check-tsc && yarn lint && yarn check-exports && yarn check-wasm-package
 
       - name: Check WASM printer fixtures
         run: yarn check-wasm-printers

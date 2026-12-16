@@ -62,7 +62,7 @@
   },
   "scripts": {
     "benchmark": "NODE_ENV=production node --loader @swc-node/register/esm src/__benchmarks__/benchmarks.ts",
-    "build": "node scripts/prepare-build.js && yarn build:cjs && yarn build:esm && yarn build:wasm",
+    "build": "node scripts/prepare-build.js && yarn build:wasm && yarn build:cjs && yarn build:esm",
     "build:cjs": "tsc --project tsconfig.cjs.json",
     "build:esm": "tsc --project tsconfig.esm.json && node scripts/prepare-build.js esm",
     "build:wasm": "node scripts/build-wasm.js",
@@ -93,6 +93,7 @@
       "json"
     ],
     "moduleNameMapper": {
+      "^#wasm-bytes$": "<rootDir>/src/ir/wasm-bytes.node.ts",
       "(.+)\\.js": "$1"
     },
     "testEnvironment": "node",
@@ -107,7 +108,8 @@
     },
     "coveragePathIgnorePatterns": [
       "/node_modules/",
-      "<rootDir>/src/ir/wasm-location.ts"
+      "<rootDir>/src/ir/wasm-location.ts",
+      "<rootDir>/src/ir/wasm-bytes.node.ts"
     ],
     "coverageThreshold": {
       "global": {

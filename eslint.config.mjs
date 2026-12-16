@@ -10,6 +10,7 @@ export default defineConfig(
       ".vscode",
       ".yarn/",
       "dist/",
+      "wasm-bytes.data.cjs",
       "examples/",
       "node_modules/",
       "scripts/"

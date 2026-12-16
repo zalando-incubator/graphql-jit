@@ -1,5 +1,5 @@
 const { spawnSync } = require("node:child_process");
-const { readdirSync, statSync } = require("node:fs");
+const { existsSync, readdirSync, statSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 
 const root = resolve(__dirname, "..");
@@ -32,7 +32,11 @@ if (!override) {
     "scripts/build-wasm.js",
     "yarn.lock"
   ];
-  if (!builtAt || inputs.some((path) => newer(join(root, path), builtAt))) {
+  if (
+    !builtAt ||
+    !existsSync(join(root, "wasm-bytes.data.cjs")) ||
+    inputs.some((path) => newer(join(root, path), builtAt))
+  ) {
     run([join(__dirname, "build-wasm.js")]);
   }
 }

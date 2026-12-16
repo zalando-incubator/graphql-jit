@@ -78,9 +78,20 @@ interface CompilationContext {
   parsers: InputObjectParser[];
 }
 
+/** What the compiler produced for the variable coercer, filled in debug mode. */
+export interface VariableCompilationDebugOutput {
+  /** The coercer program built in JS. */
+  ir?: CoercerProgram;
+  /** The bytes of `ir` sent to the WASM compiler. */
+  irwire?: Uint8Array;
+  /** The generated source, after any `formatSourceCode`. */
+  compilation?: string;
+}
+
 interface VariableCompilationDebugOptions {
   compilerOptions: CompilerDebugOptions;
   operation: OperationDefinitionNode;
+  output?: VariableCompilationDebugOutput;
 }
 
 function createCoercerFactory(source: string): CoercerFactory {
@@ -106,7 +117,9 @@ export function compileVariableParsing(
       };
       emptyCoercer = {
         wasm,
-        factory: createCoercerFactory(compileWasmCoercer(ir, wasm, false))
+        factory: createCoercerFactory(
+          compileWasmCoercer(ir, wasm, false).source
+        )
       };
     }
     return emptyCoercer.factory(coercionRuntime, []);
@@ -169,11 +182,16 @@ export function compileVariableParsing(
   const printed = compileWasmCoercer(ir, wasm, debug !== undefined);
   const source = debug
     ? formatDebugVariableCoercer(
-        printed,
+        printed.source,
         debug.operation.name?.value,
         debug.compilerOptions
       )
-    : printed;
+    : printed.source;
+  if (debug?.output) {
+    debug.output.ir = ir;
+    debug.output.irwire = printed.bytes;
+    debug.output.compilation = source;
+  }
   return createCoercerFactory(source)(coercionRuntime, context.dependencies);
 }
 

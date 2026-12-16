@@ -1,8 +1,7 @@
-import { readFileSync } from "node:fs";
+import { wasmBytes, wasmHint, wasmKey } from "#wasm-bytes";
 import type { OperationPlan } from "./plan.js";
 import type { RuntimeTables } from "./runtime-tables.js";
 import type { CoercerProgram } from "./coercer-plan.js";
-import { packagedWasmPath } from "./wasm-location.js";
 import { encodeCoercer, encodeOperation } from "./wasm-wire.js";
 
 type WasmExports = {
@@ -36,10 +35,9 @@ type WasmHost = typeof globalThis & {
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 let loaded: { path: string; exports: WasmExports } | undefined;
 
-function load(path: string | URL): WasmExports {
-  const key = String(path);
+function load(key: string): WasmExports {
   if (loaded?.path === key) return loaded.exports;
-  const binary = readFileSync(path);
+  const binary = wasmBytes();
   const { WebAssembly } = globalThis as WasmHost;
   if (WebAssembly === undefined)
     throw new Error("This runtime does not provide WebAssembly");
@@ -67,13 +65,13 @@ function load(path: string | URL): WasmExports {
 }
 
 export function loadWasm(): WasmExports {
-  const path = process.env.GRAPHQL_JIT_WASM || packagedWasmPath();
+  const key = wasmKey();
   try {
-    return load(path);
+    return load(key);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     throw new Error(
-      `Could not load the WASM compiler at ${path}: ${reason}. Keep compiler.wasm next to the graphql-jit package files, or mark graphql-jit external when bundling.`,
+      `Could not load the WASM compiler at ${key}: ${reason}.${wasmHint}`,
       { cause: error }
     );
   }
@@ -112,15 +110,16 @@ export function compileWasmCoercer(
   plan: CoercerProgram,
   wasm: WasmExports,
   debug: boolean
-): string {
+): { source: string; bytes: Uint8Array } {
   const bytes = encodeCoercer(plan);
   try {
     writeInput(wasm, bytes);
     const ok = wasm.compile_coercer(+debug);
     if (!ok) throw codegenError(wasm);
-    return utf8.decode(
+    const source = utf8.decode(
       new Uint8Array(wasm.memory.buffer, wasm.source_ptr(), wasm.source_len())
     );
+    return { source, bytes };
   } catch (error) {
     rethrowCompileError(wasm, error);
   }
@@ -130,7 +129,7 @@ export function compileWasm(
   plan: OperationPlan,
   wasm: WasmExports,
   debug: boolean
-): { source: string; tables: RuntimeTables } {
+): { source: string; tables: RuntimeTables; bytes: Uint8Array } {
   const bytes = encodeOperation(plan);
   try {
     writeInput(wasm, bytes);
@@ -144,7 +143,7 @@ export function compileWasm(
     const source = utf8.decode(
       new Uint8Array(memory, wasm.source_ptr(), wasm.source_len())
     );
-    return { source, tables: JSON.parse(tableText) as RuntimeTables };
+    return { source, tables: JSON.parse(tableText) as RuntimeTables, bytes };
   } catch (error) {
     rethrowCompileError(wasm, error);
   }

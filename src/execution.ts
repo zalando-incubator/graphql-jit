@@ -37,7 +37,8 @@ import {
   getOperationRootType
 } from "./compat.js";
 import { GraphQLError as GraphqlJitError } from "./error.js";
-import type { OrCond } from "./ir/plan.js";
+import type { CoercerProgram } from "./ir/coercer-plan.js";
+import type { OperationPlan, OrCond } from "./ir/plan.js";
 import type { Site } from "./ir/runtime-tables.js";
 import { compileWasm, loadWasm } from "./ir/wasm-backend.js";
 import { queryToJSONSchema } from "./json.js";
@@ -59,7 +60,8 @@ import { type Maybe } from "./types.js";
 import {
   type CoercedVariableValues,
   compileVariableParsing,
-  failToParseVariables
+  failToParseVariables,
+  type VariableCompilationDebugOutput
 } from "./variables.js";
 
 export { isPromise };
@@ -174,8 +176,16 @@ export interface CompiledQuery<
   stringify: (v: any) => string;
 }
 
+/** Set only when `debug.enabled`. Names are unstable; for visualization tools. */
 interface InternalCompiledQuery extends CompiledQuery {
   __DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_compilation?: string;
+  /** The operation plan built in JS. */
+  __DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_ir?: OperationPlan;
+  /** The bytes of the plan sent to the WASM compiler. */
+  __DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_irwire?: Uint8Array;
+  __DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_variables_ir?: CoercerProgram;
+  __DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_variables_irwire?: Uint8Array;
+  __DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_variables_compilation?: string;
 }
 
 /**
@@ -237,13 +247,15 @@ export function compileQuery<
     } else {
       stringify = JSON.stringify;
     }
+    const variablesOutput: VariableCompilationDebugOutput = {};
     const getVariables = compileVariableParsing(
       schema,
       context.operation.variableDefinitions || [],
       debugOptions
         ? {
             compilerOptions: debugOptions,
-            operation: context.operation
+            operation: context.operation,
+            output: variablesOutput
           }
         : undefined,
       wasmBackend
@@ -317,6 +329,14 @@ export function compileQuery<
       // and visualization tools like try-jit.
       compiledQuery.__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_compilation =
         debugSource;
+      compiledQuery.__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_ir = plan;
+      compiledQuery.__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_irwire = wasm.bytes;
+      compiledQuery.__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_variables_ir =
+        variablesOutput.ir;
+      compiledQuery.__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_variables_irwire =
+        variablesOutput.irwire;
+      compiledQuery.__DO_NOT_USE_THIS_OR_YOU_WILL_BE_FIRED_variables_compilation =
+        variablesOutput.compilation;
     }
     return compiledQuery as CompiledQuery<TResult, TVariables>;
   } catch (err: any) {

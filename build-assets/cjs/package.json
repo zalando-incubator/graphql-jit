@@ -1,3 +1,9 @@
 {
-  "type": "commonjs"
+  "type": "commonjs",
+  "imports": {
+    "#wasm-bytes": {
+      "node": "./ir/wasm-bytes.node.js",
+      "default": "./ir/wasm-bytes.inline.js"
+    }
+  }
 }
