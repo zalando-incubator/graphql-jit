@@ -1,0 +1,34 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["typescript"],
+  "categories": { "correctness": "error" },
+  "ignorePatterns": [
+    ".stryker-tmp/",
+    ".vscode",
+    ".yarn/",
+    "dist/",
+    "wasm-bytes.data.cjs",
+    "examples/",
+    "node_modules/",
+    "scripts/"
+  ],
+  "rules": {
+    "no-console": "error",
+    "no-throw-literal": "error",
+    "no-new-func": "error",
+    "no-self-compare": "error",
+    "no-useless-call": "error",
+    "no-sequences": "error",
+    "no-template-curly-in-string": "error",
+    "no-unused-vars": "warn",
+    "typescript/no-empty-function": "error",
+    "typescript/no-non-null-assertion": "warn",
+    "typescript/no-explicit-any": "off"
+  },
+  "overrides": [
+    {
+      "files": ["**/__benchmarks__/**", "**/__tests__/**"],
+      "rules": { "no-console": "off", "typescript/no-non-null-assertion": "off" }
+    }
+  ]
+}

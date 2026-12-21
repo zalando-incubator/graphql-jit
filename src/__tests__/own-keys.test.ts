@@ -21,8 +21,8 @@ function describeObject(o: any) {
       proto === Object.prototype
         ? "Object.prototype"
         : proto === null
-        ? "null"
-        : "other",
+          ? "null"
+          : "other",
     json: JSON.stringify(o)
   };
 }

@@ -95,10 +95,10 @@ test.each([
   const value = type.startsWith("[[")
     ? [[cat]]
     : type.startsWith("[")
-    ? [cat]
-    : type === "Wrapper"
-    ? { cat, ok: 9 }
-    : cat;
+      ? [cat]
+      : type === "Wrapper"
+        ? { cat, ok: 9 }
+        : cat;
   const rootValue = { value, ok: 7 };
   const resolveN = jest.fn(async (source) => source.n);
   const catType = assertObjectType(schema.getType("Cat"));

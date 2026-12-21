@@ -441,10 +441,10 @@ describe("Execute: Handles execution of abstract types", () => {
         return obj instanceof Dog
           ? DogType.toString()
           : obj instanceof Cat
-          ? CatType.toString()
-          : obj instanceof Human
-          ? HumanType.toString()
-          : undefined;
+            ? CatType.toString()
+            : obj instanceof Human
+              ? HumanType.toString()
+              : undefined;
       },
       fields: {
         name: { type: GraphQLString }
@@ -564,10 +564,10 @@ describe("Execute: Handles execution of abstract types", () => {
         return obj instanceof Dog
           ? DogType.toString()
           : obj instanceof Cat
-          ? CatType.toString()
-          : obj instanceof Human
-          ? HumanType.toString()
-          : undefined;
+            ? CatType.toString()
+            : obj instanceof Human
+              ? HumanType.toString()
+              : undefined;
       },
       types: [DogType, CatType]
     });
@@ -681,8 +681,8 @@ describe("Execute: Handles execution of abstract types", () => {
         return obj instanceof Dog
           ? "Dog"
           : obj instanceof Cat
-          ? "Cat"
-          : undefined;
+            ? "Cat"
+            : undefined;
       },
       fields: {
         name: { type: GraphQLString }
@@ -788,10 +788,10 @@ describe("Execute: Handles execution of abstract types", () => {
                           return obj instanceof Dog
                             ? DogType.toString()
                             : obj instanceof Cat
-                            ? CatType.toString()
-                            : obj instanceof Human
-                            ? HumanType.toString()
-                            : undefined;
+                              ? CatType.toString()
+                              : obj instanceof Human
+                                ? HumanType.toString()
+                                : undefined;
                         },
                         types: [CatType]
                       })
@@ -811,10 +811,10 @@ describe("Execute: Handles execution of abstract types", () => {
         return obj instanceof Dog
           ? DogType.toString()
           : obj instanceof Cat
-          ? CatType.toString()
-          : obj instanceof Human
-          ? HumanType.toString()
-          : undefined;
+            ? CatType.toString()
+            : obj instanceof Human
+              ? HumanType.toString()
+              : undefined;
       },
       types: [DogType, CatType]
     });
