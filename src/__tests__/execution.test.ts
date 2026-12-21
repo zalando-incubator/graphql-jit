@@ -18,7 +18,6 @@ import {
   parse
 } from "graphql";
 import { Session } from "node:inspector";
-import { format } from "@prettier/sync";
 import { CompiledQuery, compileQuery, isCompiledQuery } from "../execution";
 
 function executeArgs(args: any) {
@@ -1367,7 +1366,7 @@ describe("dx", () => {
           enabled: true,
           querySourceName,
           variablesSourceName,
-          formatSourceCode: (source) => format(source, { parser: "babel" })
+          formatSourceCode: (source) => `${source}\n// formatted`
         }
       });
       expect(isCompiledQuery(compiledQuery)).toBe(true);

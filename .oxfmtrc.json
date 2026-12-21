@@ -1,0 +1,7 @@
+{
+  "$schema": "./node_modules/oxfmt/configuration_schema.json",
+  "trailingComma": "none",
+  "printWidth": 80,
+  "sortPackageJson": false,
+  "ignorePatterns": ["examples/", "dist/", "target/", ".yarn/", ".stryker-tmp/", "wasm-bytes.data.cjs"]
+}

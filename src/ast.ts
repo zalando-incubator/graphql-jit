@@ -265,7 +265,8 @@ export function collectSubfields(
       const parentShouldInclude =
         fieldNodes.length === 1
           ? ALWAYS_INCLUDE
-          : getFieldNodeShouldInclude(fieldNodes, fieldNode) ?? ALWAYS_INCLUDE;
+          : (getFieldNodeShouldInclude(fieldNodes, fieldNode) ??
+            ALWAYS_INCLUDE);
       subFieldNodes = collectFieldsImpl(
         compilationContext,
         returnType,
@@ -386,9 +387,9 @@ export function getArgumentDefs(
       throw new GraphQLError(
         argumentNode
           ? `Argument "${name}" of non-null type ` +
-            `"${argType}" must not be null.`
+              `"${argType}" must not be null.`
           : `Argument "${name}" of required type ` +
-            `"${argType}" was not provided.`,
+              `"${argType}" was not provided.`,
         getGraphQLErrorOptions(node)
       );
     }
@@ -514,8 +515,8 @@ export function valueFromAST(
             oneOf: variable.path
               ? variable.oneOf
               : type.isOneOf
-              ? { field: field.name, type: type.name, node: valueNode }
-              : undefined,
+                ? { field: field.name, type: type.name, node: valueNode }
+                : undefined,
             path: addPath(variable.path, field.name, "literal")
           }))
         );

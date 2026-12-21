@@ -226,14 +226,12 @@ function planFields(
         try {
           args = getArgumentDefs(def, fieldNodes[0]);
         } catch (error) {
-          if (
-            !(
-              error instanceof GraphQLError &&
-              alwaysResolve &&
-              fields.length === 1 &&
-              context.operation.operation === "subscription"
-            )
-          ) {
+          if (!(
+            error instanceof GraphQLError &&
+            alwaysResolve &&
+            fields.length === 1 &&
+            context.operation.operation === "subscription"
+          )) {
             throw error;
           }
           // The source argument coercer reports this at subscribe time with
