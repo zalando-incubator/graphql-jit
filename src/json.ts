@@ -14,6 +14,7 @@ import {
   isScalarType
 } from "graphql";
 import {
+  type ArraySchema,
   type BooleanSchema,
   type IntegerSchema,
   type NumberSchema,
@@ -198,29 +199,72 @@ function transformNode(
       nullable: true
     };
   } else if (isAbstractType(type)) {
-    result = compilationContext.schema.getPossibleTypes(type).reduce(
-      (res, t) => {
-        const jsonSchema = transformNode(
-          compilationContext,
-          fieldNodes,
-          t,
-          memo
-        );
-        (res as ObjectSchema).properties = {
-          ...(res as ObjectSchema).properties,
-          ...(jsonSchema as ObjectSchema).properties
-        };
-        return res;
-      },
-      {
+    result = compilationContext.schema
+      .getPossibleTypes(type)
+      .map((t) => transformNode(compilationContext, fieldNodes, t, memo))
+      .reduce((a, b) => mergeSchemas(a, b), {
         type: "object",
         properties: {},
         nullable: true
-      }
-    );
+      });
   } else {
     throw new Error(`Got unhandled type: ${type.name}`);
   }
   memo.set(memoKey, result);
   return result;
+}
+
+type NodeSchema = Exclude<Schema, RefSchema>;
+
+// Fields using the same fragments share their schemas. Each pair is merged
+// once to keep it that way.
+const mergedSchemas = new WeakMap<
+  NodeSchema,
+  WeakMap<NodeSchema, NodeSchema>
+>();
+
+/**
+ * The schema of a value that matches one of the two schemas.
+ *
+ * Fragments on different types can have different selections for the same
+ * response name: `... on Dog { owner { name } } ... on Cat { owner { age } }`.
+ */
+function mergeSchemas(a: NodeSchema, b: NodeSchema): NodeSchema {
+  if (a === b) {
+    return a;
+  }
+  let mergedWithA = mergedSchemas.get(a);
+  if (mergedWithA === undefined) {
+    mergedWithA = new WeakMap();
+    mergedSchemas.set(a, mergedWithA);
+  }
+  let result = mergedWithA.get(b);
+  if (result === undefined) {
+    result = b;
+    if (isObjectSchema(a) && isObjectSchema(b)) {
+      const properties = Object.assign(Object.create(null), a.properties);
+      for (const [name, property] of Object.entries(b.properties ?? {})) {
+        properties[name] =
+          name in properties
+            ? mergeSchemas(properties[name], property as NodeSchema)
+            : property;
+      }
+      result = { ...b, properties };
+    } else if (isArraySchema(a) && isArraySchema(b)) {
+      result = {
+        ...b,
+        items: mergeSchemas(a.items as NodeSchema, b.items as NodeSchema)
+      };
+    }
+    mergedWithA.set(b, result);
+  }
+  return result;
+}
+
+function isObjectSchema(schema: NodeSchema): schema is ObjectSchema {
+  return "type" in schema && schema.type === "object";
+}
+
+function isArraySchema(schema: NodeSchema): schema is ArraySchema {
+  return "type" in schema && schema.type === "array";
 }
